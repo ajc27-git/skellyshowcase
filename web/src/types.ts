@@ -1,0 +1,119 @@
+export interface CatalogDetector {
+  detector_key: string
+  label: string | null
+}
+
+export interface CatalogCapture {
+  capture_id: string
+  path: string
+  camera_count: number | null
+  frame_count: number | null
+  fps_nominal: number | null
+  detectors: CatalogDetector[]
+}
+
+export interface Catalog {
+  schema_version: number
+  captures: CatalogCapture[]
+}
+
+export interface CameraGeometry {
+  fx?: number
+  fy?: number
+  cx?: number
+  cy?: number
+  k1?: number
+  k2?: number
+  p1?: number
+  p2?: number
+}
+
+export interface CameraPose {
+  quaternion_wxyz?: number[]
+  translation?: number[]
+}
+
+export interface CaptureCamera {
+  ordinal: number
+  camera_id: string
+  label: string
+  width: number | null
+  height: number | null
+  calibration_id: string | null
+  intrinsics: CameraGeometry
+  extrinsics: CameraPose
+  /** detector_key -> path relative to the capture folder */
+  media: Record<string, string>
+}
+
+export interface MediaFile {
+  camera_ordinal: number
+  path: string
+  bytes: number
+  duration_s?: number | null
+  frame_count?: number | null
+  faststart?: boolean | null
+  max_keyframe_gap?: number | null
+  sha256?: string | null
+}
+
+export interface DetectorArchiveRun {
+  run_id: number
+  variant: string
+  camera_set: string
+  camera_count: number
+  frame_count: number
+  triangulation?: Record<string, unknown> | null
+  filtering?: Record<string, unknown> | null
+}
+
+export interface DetectorArchive {
+  parquet: string
+  bytes: number
+  sha256: string
+  recording_info: string | null
+  recording_id: string
+  runs: DetectorArchiveRun[]
+}
+
+export interface DetectorMedia {
+  annotated_dir: string
+  encoding: {
+    codec?: string
+    crf?: number
+    gop?: number
+    faststart?: boolean
+    audio?: boolean
+  }
+  files: MediaFile[]
+}
+
+export interface CaptureDetector {
+  detector_key: string
+  label: string
+  dir: string
+  detector_type: string
+  detector: Record<string, unknown>
+  effective_settings_sha256: string
+  channels: string[]
+  archive: DetectorArchive
+  media: DetectorMedia
+}
+
+export interface CaptureTiming {
+  fps_nominal: number
+  frame_count: number
+  duration_s: number
+  first_timestamp_s: number
+  last_timestamp_s: number
+}
+
+export interface CaptureIndex {
+  schema_version: number
+  capture_id: string
+  timing: CaptureTiming
+  sensor_group: string
+  camera_count: number
+  cameras: CaptureCamera[]
+  detectors: CaptureDetector[]
+}
