@@ -92,16 +92,16 @@ export function Viewer({ capturePath, index, detector, captureSelect, detectorSe
       )}
 
       <main className={`showcase-layout${videosVisible ? '' : ' videos-collapsed'}`}>
-        <section className="video-panel" aria-label="Videos">
+        <section className="video-panel" aria-label="Cameras">
           <div className="video-panel-header">
-            {videosVisible && <span className="panel-title">Videos</span>}
+            <span className="panel-title">Cameras</span>
             <button
               type="button"
               className="video-panel-toggle"
               onClick={() => setVideosVisible((visible) => !visible)}
-              aria-label={videosVisible ? 'Hide videos' : 'Show videos'}
+              aria-label={videosVisible ? 'Hide cameras' : 'Show cameras'}
               aria-expanded={videosVisible}
-              title={videosVisible ? 'Hide videos' : 'Show videos'}
+              title={videosVisible ? 'Hide cameras' : 'Show cameras'}
             >
               {videosVisible ? '<' : '>'}
             </button>

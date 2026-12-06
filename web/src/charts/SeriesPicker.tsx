@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChartGroupData, ChartSeriesData } from '../markers/loadMarkers'
 import { seriesLabel } from './labels'
@@ -46,6 +46,8 @@ export function SeriesPicker({ groups, value, onChange, disabled = false }: Prop
   const [anchor, setAnchor] = useState<{ top: number; left: number; width: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const selectedOptionRef = useRef<HTMLButtonElement | null>(null)
 
   const selected = useMemo(() => {
     for (const group of groups) {
@@ -73,6 +75,18 @@ export function SeriesPicker({ groups, value, onChange, disabled = false }: Prop
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
+  }, [open])
+
+  // On open, scroll the list so the selected option is the first visible row. The browser clamps
+  // this at the bottom, so a selection near the end simply stays visible instead of overscrolling.
+  useLayoutEffect(() => {
+    if (!open) return
+    const list = listRef.current
+    const option = selectedOptionRef.current
+    if (!list || !option) return
+    const listTop = list.getBoundingClientRect().top
+    const optionTop = option.getBoundingClientRect().top
+    list.scrollTop += optionTop - listTop - 4
   }, [open])
 
   const toggle = () => {
@@ -121,7 +135,7 @@ export function SeriesPicker({ groups, value, onChange, disabled = false }: Prop
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
             />
-            <div className="series-picker-list">
+            <div className="series-picker-list" ref={listRef}>
               {blocks.length === 0 && <p className="series-picker-empty">No matches</p>}
               {blocks.map((block) => (
                 <div key={block.label} className="series-picker-group">
@@ -134,6 +148,7 @@ export function SeriesPicker({ groups, value, onChange, disabled = false }: Prop
                           key={series.id}
                           type="button"
                           role="option"
+                          ref={series.id === value ? selectedOptionRef : undefined}
                           aria-selected={series.id === value}
                           className={`series-picker-option${series.id === value ? ' selected' : ''}`}
                           onMouseDown={(event) => event.preventDefault()}

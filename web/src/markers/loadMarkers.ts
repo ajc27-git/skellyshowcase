@@ -91,6 +91,9 @@ function finiteOrNaN(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : Number.NaN
 }
 
+/** Joint angles are stored in radians; the chart shows degrees. */
+const RAD_TO_DEG = 180 / Math.PI
+
 export async function loadMarkers(url: string, signal?: AbortSignal): Promise<MarkerData> {
   let response: Response
   try {
@@ -205,7 +208,8 @@ export async function loadMarkers(url: string, signal?: AbortSignal): Promise<Ma
           for (const row of rows) {
             const frame = Number(row[frameColumn])
             if (!Number.isInteger(frame) || frame < 0 || frame >= frameCount) continue
-            values[frame] = finiteOrNaN(row[column])
+            const raw = finiteOrNaN(row[column])
+            values[frame] = kind === 'angle' ? raw * RAD_TO_DEG : raw
           }
           series.push({
             id: `${channel}:${entity}:${component}`,
@@ -214,7 +218,7 @@ export async function loadMarkers(url: string, signal?: AbortSignal): Promise<Ma
             channelLabel: meta.label,
             entity,
             component,
-            units: meta.units,
+            units: kind === 'angle' ? 'deg' : meta.units,
             values,
           })
         }

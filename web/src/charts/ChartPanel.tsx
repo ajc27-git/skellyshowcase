@@ -108,48 +108,32 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
       <div className="charts-options">
         <div className="chart-option">
           <span className="chart-option-label">Playhead</span>
-          <div className="segmented" role="group" aria-label="Playhead mode">
-            <button
-              type="button"
-              className={playheadMode === 'static' ? 'active' : ''}
-              onClick={() => setPlayheadMode('static')}
-              disabled={disabled}
-              title="Fixed line; the data page-turns under it"
-            >
-              Static
-            </button>
-            <button
-              type="button"
-              className={playheadMode === 'moving' ? 'active' : ''}
-              onClick={() => setPlayheadMode('moving')}
-              disabled={disabled}
-              title="The line travels across the data"
-            >
-              Moving
-            </button>
-          </div>
+          <select
+            className="chart-select"
+            value={playheadMode}
+            disabled={disabled}
+            aria-label="Playhead mode (static keeps the line fixed and page-turns the data)"
+            title="Playhead mode: Static keeps the line fixed and page-turns the data; Moving lets the line travel across it"
+            onChange={(event) => setPlayheadMode(event.currentTarget.value as PlayheadMode)}
+          >
+            <option value="static">Static</option>
+            <option value="moving">Moving</option>
+          </select>
         </div>
 
         <div className="chart-option">
           <span className="chart-option-label">X axis</span>
-          <div className="segmented" role="group" aria-label="X axis units">
-            <button
-              type="button"
-              className={xAxis === 'frame' ? 'active' : ''}
-              onClick={() => setXAxis('frame')}
-              disabled={disabled}
-            >
-              Frame
-            </button>
-            <button
-              type="button"
-              className={xAxis === 'seconds' ? 'active' : ''}
-              onClick={() => setXAxis('seconds')}
-              disabled={disabled}
-            >
-              Seconds
-            </button>
-          </div>
+          <select
+            className="chart-select"
+            value={xAxis}
+            disabled={disabled}
+            aria-label="X axis units"
+            title="X axis units"
+            onChange={(event) => setXAxis(event.currentTarget.value as XAxis)}
+          >
+            <option value="frame">Frame</option>
+            <option value="seconds">Seconds</option>
+          </select>
         </div>
 
         <div className="chart-option chart-option-zoom">
@@ -174,34 +158,37 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
 
         <div className="chart-option">
           <span className="chart-option-label">Grid</span>
-          <label className="grid-select">
-            <span>Rows</span>
-            <select
-              value={rows}
-              disabled={disabled}
-              onChange={(event) => setRows(clamp(Number(event.currentTarget.value), MIN_ROWS, MAX_ROWS))}
-            >
-              {Array.from({ length: MAX_ROWS }, (_, index) => index + MIN_ROWS).map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid-select">
-            <span>Cols</span>
-            <select
-              value={cols}
-              disabled={disabled}
-              onChange={(event) => setCols(clamp(Number(event.currentTarget.value), MIN_COLS, MAX_COLS))}
-            >
-              {Array.from({ length: MAX_COLS }, (_, index) => index + MIN_COLS).map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-          </label>
+          <select
+            className="chart-select"
+            value={rows}
+            disabled={disabled}
+            aria-label="Chart grid rows"
+            title="Number of chart rows"
+            onChange={(event) => setRows(clamp(Number(event.currentTarget.value), MIN_ROWS, MAX_ROWS))}
+          >
+            {Array.from({ length: MAX_ROWS }, (_, index) => index + MIN_ROWS).map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+          <span className="grid-times" aria-hidden="true">
+            ×
+          </span>
+          <select
+            className="chart-select"
+            value={cols}
+            disabled={disabled}
+            aria-label="Chart grid columns"
+            title="Number of chart columns"
+            onChange={(event) => setCols(clamp(Number(event.currentTarget.value), MIN_COLS, MAX_COLS))}
+          >
+            {Array.from({ length: MAX_COLS }, (_, index) => index + MIN_COLS).map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
         </div>
 
         <span className="chart-option-hint">

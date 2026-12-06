@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { ChartDataset, ChartGroupData, ChartSeriesData } from '../markers/loadMarkers'
-import { seriesLabel } from './labels'
 import { SeriesPicker } from './SeriesPicker'
 import { clamp, formatValue } from './util'
 
@@ -23,7 +22,7 @@ interface Props {
   onSeek: (frame: number) => void
 }
 
-const PAD = { left: 48, right: 14, top: 18, bottom: 24 }
+const PAD = { left: 64, right: 14, top: 18, bottom: 34 }
 const SERIES_COLORS = ['#a4d6d9', '#f0a53a', '#7ee787', '#ff7b72', '#d2a8ff', '#79c0ff']
 
 export function ChartCard({
@@ -43,6 +42,8 @@ export function ChartCard({
   const draggingRef = useRef(false)
   const rafRef = useRef(0)
   const [size, setSize] = useState({ w: 0, h: 0 })
+  const [visible, setVisible] = useState(true)
+  const [color, setColor] = useState(SERIES_COLORS[colorIndex % SERIES_COLORS.length])
 
   useEffect(() => {
     const plot = plotRef.current
@@ -64,8 +65,8 @@ export function ChartCard({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    drawChart(ctx, size.w, size.h, dataset, series, view, frame, xAxis, colorIndex)
-  }, [size, dataset, series, view, frame, xAxis, colorIndex])
+    drawChart(ctx, size.w, size.h, dataset, series, view, frame, xAxis, color, visible)
+  }, [size, dataset, series, view, frame, xAxis, color, visible])
 
   useEffect(() => {
     return () => {
@@ -118,9 +119,23 @@ export function ChartCard({
   return (
     <div className="chart-card">
       <div className="chart-card-header">
-        <span className="chart-card-title" title={series ? seriesLabel(series) : undefined}>
-          {series ? seriesLabel(series) : 'No series'}
-        </span>
+        <input
+          type="checkbox"
+          className="chart-toggle"
+          checked={visible}
+          onChange={(event) => setVisible(event.currentTarget.checked)}
+          disabled={!series}
+          aria-label="Show series"
+          title="Show/hide series"
+        />
+        <input
+          type="color"
+          className="chart-color"
+          value={color}
+          onChange={(event) => setColor(event.currentTarget.value)}
+          aria-label="Series color"
+          title="Change series color"
+        />
         <SeriesPicker groups={groups} value={selection} onChange={onSelect} disabled={!groups.length} />
       </div>
       <div
@@ -147,7 +162,8 @@ function drawChart(
   view: ChartView,
   frame: number,
   xAxis: 'frame' | 'seconds',
-  colorIndex: number,
+  color: string,
+  visible: boolean,
 ) {
   const plotLeft = PAD.left
   const plotTop = PAD.top
@@ -238,20 +254,23 @@ function drawChart(
 
   // Axis units.
   ctx.fillStyle = '#8b949e'
+  const yLabel = series
+    ? `${series.kind === 'angle' ? 'Angle' : 'Position'} (${series.units})`
+    : ''
   ctx.save()
-  ctx.translate(13, plotTop + plotH / 2)
+  ctx.translate(12, plotTop + plotH / 2)
   ctx.rotate(-Math.PI / 2)
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(series?.units ?? '', 0, 0)
+  ctx.fillText(yLabel, 0, 0)
   ctx.restore()
-  ctx.textAlign = 'right'
+  ctx.textAlign = 'center'
   ctx.textBaseline = 'bottom'
-  ctx.fillText(xAxis === 'seconds' ? 's' : 'frame', plotRight, height - 2)
+  ctx.fillText(xAxis === 'seconds' ? 'Time (s)' : 'Frame', plotLeft + plotW / 2, height - 2)
 
   // Series polyline; a NaN breaks the line instead of being bridged.
-  if (series) {
-    ctx.strokeStyle = SERIES_COLORS[colorIndex % SERIES_COLORS.length]
+  if (series && visible) {
+    ctx.strokeStyle = color
     ctx.lineWidth = 1.5
     ctx.beginPath()
     let drawing = false
@@ -282,10 +301,10 @@ function drawChart(
     ctx.moveTo(x, plotTop)
     ctx.lineTo(x, plotBottom)
     ctx.stroke()
-    if (series) {
+    if (series && visible) {
       const value = series.values[frame]
       if (Number.isFinite(value)) {
-        ctx.fillStyle = SERIES_COLORS[colorIndex % SERIES_COLORS.length]
+        ctx.fillStyle = color
         ctx.beginPath()
         ctx.arc(x, yScale(value), 3, 0, Math.PI * 2)
         ctx.fill()
