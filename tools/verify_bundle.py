@@ -34,6 +34,17 @@ from reorganize import (  # noqa: E402
 
 DURATION_TOLERANCE_S = 0.05
 FPS_TOLERANCE = 1e-6
+VARIANT_METADATA_KEY = b"skellyshowcase.variant"
+
+
+def read_variant_metadata(path: Path) -> dict | None:
+    """Metadata embedded by tools/build_variants.py, or None when the file was not produced by it."""
+    import pyarrow.parquet as pq  # noqa: PLC0415
+
+    metadata = pq.ParquetFile(path).metadata.metadata or {}
+    if VARIANT_METADATA_KEY not in metadata:
+        return None
+    return json.loads(metadata[VARIANT_METADATA_KEY].decode("utf-8"))
 
 
 class Report:
@@ -129,8 +140,17 @@ def verify(capture: Path, expect_gop: int | None) -> int:
         return path
 
     for camera in cameras:
-        if camera.get("raw"):
-            verify_file(camera["raw"], camera.get("raw_sha256"), camera.get("raw_bytes"), f"raw/cam{camera['ordinal']}")
+        if not camera.get("raw"):
+            continue
+        raw_path = capture / camera["raw"]
+        if not raw_path.exists():
+            # raw/ is explicitly optional (not shipped). Re-running reorganize.py drops the reference.
+            report.warn(
+                False,
+                f"raw/cam{camera['ordinal']}: referenced but absent (optional; re-run reorganize.py to drop it)",
+            )
+            continue
+        verify_file(camera["raw"], camera.get("raw_sha256"), camera.get("raw_bytes"), f"raw/cam{camera['ordinal']}")
 
     # ---- detectors
     detectors = index.get("detectors", [])
@@ -225,6 +245,31 @@ def verify(capture: Path, expect_gop: int | None) -> int:
             seen_ordinals == set(range(len(cameras))),
             f"{label}: annotated media does not cover every camera ordinal: {sorted(seen_ordinals)}",
         )
+
+        # Compact marker files referenced by index.json, and their self-describing metadata.
+        for variant in detector.get("variants", []):
+            variant_path = verify_file(
+                variant.get("parquet", ""),
+                variant.get("sha256"),
+                variant.get("bytes"),
+                f"{label}/variant",
+            )
+            if variant_path is None:
+                continue
+            spec = read_variant_metadata(variant_path)
+            if not report.check(spec is not None, f"{label}: {variant.get('parquet')} has no variant metadata"):
+                continue
+            report.check(spec.get("detector_key") == key, f"{label}: variant metadata names another detector")
+            report.check(spec.get("variant") == variant.get("variant"), f"{label}: variant key mismatch")
+            report.check(len(spec.get("markers", [])) == variant.get("markers"), f"{label}: marker count mismatch")
+            report.check(
+                len(spec.get("connections", [])) == variant.get("connections"),
+                f"{label}: connection count mismatch",
+            )
+            report.check(
+                spec.get("frame_count") == frame_count,
+                f"{label}: variant frame_count {spec.get('frame_count')} != {frame_count}",
+            )
 
     # ---- duplication
     for digest, paths in hashes.items():

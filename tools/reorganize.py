@@ -329,6 +329,15 @@ def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_r
     log(f"capture: {capture}")
     log(f"ffmpeg : {ffmpeg}")
 
+    # Preserve derived sections written by other tools (build_variants.py) instead of dropping them.
+    index_path = capture / "index.json"
+    previous = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {}
+    previous_variants = {
+        detector.get("detector_key"): detector["variants"]
+        for detector in previous.get("detectors", [])
+        if detector.get("variants")
+    }
+
     recordings = []
     for child in sorted(capture.iterdir()):
         if not child.is_dir() or child.name in {"raw", "variants"}:
@@ -583,6 +592,12 @@ def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_r
                     "encoding": {"codec": "h264", "crf": crf, "gop": gop, "faststart": True, "audio": False},
                     "files": info["media_entries"],
                 },
+                # Written by build_variants.py; preserved here so re-running this tool cannot drop it.
+                **(
+                    {"variants": previous_variants[info["detector_key"]]}
+                    if info["detector_key"] in previous_variants
+                    else {}
+                ),
             }
         )
 

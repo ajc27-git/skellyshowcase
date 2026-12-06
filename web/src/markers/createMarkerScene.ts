@@ -1,0 +1,227 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  GridHelper,
+  LineBasicMaterial,
+  LineSegments,
+  PerspectiveCamera,
+  Points,
+  PointsMaterial,
+  Scene,
+  WebGLRenderer,
+} from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { MarkerData } from './loadMarkers'
+
+const MM_TO_M = 0.001
+const BACKGROUND = new Color('#0d1117')
+const MARKER_COLOR = new Color('#a4d6d9')
+const BONE_COLOR = new Color('#4a676b')
+
+export interface MarkerScene {
+  updateFrame: (frame: number) => void
+  dispose: () => void
+}
+
+/**
+ * Draw one frame of reconstructed markers.
+ *
+ * FreeMoCap stores millimetres in the blender basis (x right, y forward, z up). Three.js is Y-up, so
+ * `(x, z, -y)` is the correct conversion: it keeps the handedness instead of mirroring the subject.
+ *
+ * Absent markers are not skipped, because that would reshuffle the buffers every frame. They are
+ * drawn in the background colour, which hides them without touching the index layout.
+ */
+export function createMarkerScene(container: HTMLElement, data: MarkerData): MarkerScene {
+  const renderer = new WebGLRenderer({ antialias: true, alpha: true })
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+
+  const scene = new Scene()
+  const camera = new PerspectiveCamera(50, 1, 0.02, 500)
+  const controls = new OrbitControls(camera, renderer.domElement)
+  controls.enableDamping = false
+  controls.minDistance = 0.4
+  controls.maxDistance = 60
+  controls.maxPolarAngle = Math.PI * 0.52
+
+  const markerCount = data.names.length
+  const boneCount = data.connections.length
+
+  const markerPositions = new Float32Array(markerCount * 3)
+  const markerColors = new Float32Array(markerCount * 3)
+  const markerVisible = new Uint8Array(markerCount)
+  const markerGeometry = new BufferGeometry()
+  markerGeometry.setAttribute('position', new BufferAttribute(markerPositions, 3))
+  markerGeometry.setAttribute('color', new BufferAttribute(markerColors, 3))
+  const markerPoints = new Points(
+    markerGeometry,
+    new PointsMaterial({ size: 0.025, sizeAttenuation: true, vertexColors: true }),
+  )
+
+  const bonePositions = new Float32Array(boneCount * 6)
+  const boneColors = new Float32Array(boneCount * 6)
+  const boneGeometry = new BufferGeometry()
+  boneGeometry.setAttribute('position', new BufferAttribute(bonePositions, 3))
+  boneGeometry.setAttribute('color', new BufferAttribute(boneColors, 3))
+  const bones = new LineSegments(
+    boneGeometry,
+    new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 }),
+  )
+
+  scene.add(markerPoints, bones)
+  // Positions are rewritten every frame, so a cached bounding sphere would be stale and would cull
+  // the whole object as soon as the camera moves. Culling buys nothing for two small objects.
+  markerPoints.frustumCulled = false
+  bones.frustumCulled = false
+
+  const bounds = computeBounds()
+  const grid = new GridHelper(Math.max(bounds.radius * 2.5, 2.5), 20, 0x39424e, 0x252c35)
+  // The calibrated world puts the floor at z = 0, which is y = 0 after the basis conversion. Using
+  // the observed minimum instead drops the grid to the lowest marker anywhere in the capture, which
+  // makes a standing subject look like it is floating.
+  grid.position.set(bounds.center[0], 0, bounds.center[2])
+  scene.add(grid)
+
+  controls.target.set(bounds.center[0], bounds.center[1], bounds.center[2])
+  const distance = Math.max(bounds.radius * 2.9, 1.8)
+  // The subject faces -z after the basis conversion, so the camera belongs on that side to open on
+  // the front of the body instead of its back.
+  camera.position.set(
+    bounds.center[0],
+    bounds.center[1] + bounds.radius * 0.25,
+    bounds.center[2] - distance,
+  )
+  camera.lookAt(bounds.center[0], bounds.center[1], bounds.center[2])
+  camera.near = Math.max(distance / 100, 0.01)
+  camera.far = distance * 20
+  camera.updateProjectionMatrix()
+  controls.update()
+
+  function computeBounds() {
+    const minimum = [Infinity, Infinity, Infinity]
+    const maximum = [-Infinity, -Infinity, -Infinity]
+    const step = Math.max(1, Math.floor(data.frameCount / 24))
+    for (let frame = 0; frame < data.frameCount; frame += step) {
+      const base = frame * markerCount * 3
+      for (let marker = 0; marker < markerCount; marker += 1) {
+        const x = data.positions[base + marker * 3]
+        const y = data.positions[base + marker * 3 + 1]
+        const z = data.positions[base + marker * 3 + 2]
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+        const point = [x * MM_TO_M, z * MM_TO_M, -y * MM_TO_M]
+        for (let axis = 0; axis < 3; axis += 1) {
+          if (point[axis] < minimum[axis]) minimum[axis] = point[axis]
+          if (point[axis] > maximum[axis]) maximum[axis] = point[axis]
+        }
+      }
+    }
+    if (!Number.isFinite(minimum[0])) {
+      return { center: [0, 1, 0] as [number, number, number], radius: 1 }
+    }
+    const center: [number, number, number] = [
+      (minimum[0] + maximum[0]) / 2,
+      (minimum[1] + maximum[1]) / 2,
+      (minimum[2] + maximum[2]) / 2,
+    ]
+    const extent = Math.max(
+      maximum[0] - minimum[0],
+      maximum[1] - minimum[1],
+      maximum[2] - minimum[2],
+    )
+    return { center, radius: Math.max(extent / 2, 0.25) }
+  }
+
+  function render() {
+    renderer.render(scene, camera)
+  }
+
+  function updateFrame(frame: number) {
+    const clamped = Math.min(Math.max(Math.round(frame), 0), data.frameCount - 1)
+    const base = clamped * markerCount * 3
+
+    for (let marker = 0; marker < markerCount; marker += 1) {
+      const offset = marker * 3
+      const x = data.positions[base + offset]
+      const y = data.positions[base + offset + 1]
+      const z = data.positions[base + offset + 2]
+      const present = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+      markerVisible[marker] = present ? 1 : 0
+      if (present) {
+        markerPositions[offset] = x * MM_TO_M
+        markerPositions[offset + 1] = z * MM_TO_M
+        markerPositions[offset + 2] = -y * MM_TO_M
+      } else {
+        markerPositions[offset] = 0
+        markerPositions[offset + 1] = 0
+        markerPositions[offset + 2] = 0
+      }
+      const color = present ? MARKER_COLOR : BACKGROUND
+      markerColors[offset] = color.r
+      markerColors[offset + 1] = color.g
+      markerColors[offset + 2] = color.b
+    }
+
+    for (let bone = 0; bone < boneCount; bone += 1) {
+      const [from, to] = data.connections[bone]
+      const offset = bone * 6
+      const visible = markerVisible[from] === 1 && markerVisible[to] === 1
+      bonePositions[offset] = markerPositions[from * 3]
+      bonePositions[offset + 1] = markerPositions[from * 3 + 1]
+      bonePositions[offset + 2] = markerPositions[from * 3 + 2]
+      bonePositions[offset + 3] = markerPositions[to * 3]
+      bonePositions[offset + 4] = markerPositions[to * 3 + 1]
+      bonePositions[offset + 5] = markerPositions[to * 3 + 2]
+      const color = visible ? BONE_COLOR : BACKGROUND
+      for (let vertex = 0; vertex < 2; vertex += 1) {
+        boneColors[offset + vertex * 3] = color.r
+        boneColors[offset + vertex * 3 + 1] = color.g
+        boneColors[offset + vertex * 3 + 2] = color.b
+      }
+    }
+
+    markerGeometry.attributes.position.needsUpdate = true
+    markerGeometry.attributes.color.needsUpdate = true
+    boneGeometry.attributes.position.needsUpdate = true
+    boneGeometry.attributes.color.needsUpdate = true
+    render()
+  }
+
+  function resize() {
+    const width = container.clientWidth
+    const height = container.clientHeight
+    if (!width || !height) return
+    // updateStyle must stay on: with a device pixel ratio of 2 the drawing buffer is twice the CSS
+    // size, and without the style the canvas would lay out at buffer size and be clipped.
+    renderer.setSize(width, height)
+    camera.aspect = width / height
+    camera.updateProjectionMatrix()
+    render()
+  }
+
+  container.appendChild(renderer.domElement)
+  renderer.domElement.style.display = 'block'
+
+  const observer = new ResizeObserver(resize)
+  observer.observe(container)
+  controls.addEventListener('change', render)
+  resize()
+  updateFrame(0)
+
+  return {
+    updateFrame,
+    dispose() {
+      observer.disconnect()
+      controls.removeEventListener('change', render)
+      controls.dispose()
+      markerGeometry.dispose()
+      boneGeometry.dispose()
+      markerPoints.material.dispose()
+      bones.material.dispose()
+      grid.geometry.dispose()
+      ;(grid.material as LineBasicMaterial).dispose()
+      renderer.dispose()
+      renderer.domElement.remove()
+    },
+  }
+}

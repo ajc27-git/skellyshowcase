@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import type { PlaybackController } from '../playback/usePlayback'
 
 interface IconProps {
@@ -36,13 +37,14 @@ interface Props {
   disabled?: boolean
 }
 
-export function PlaybackBar({ playback, disabled = false }: Props) {
+/** Fixed bottom panel: the only transport. Everything else derives from this frame clock. */
+export function TransportBar({ playback, disabled = false }: Props) {
   const { frame, maxFrame, fps, isPlaying } = playback
   const progress = maxFrame > 0 ? (frame / maxFrame) * 100 : 0
   const seconds = frame / fps
 
   return (
-    <section className="playback-bar" aria-label="Playback controls">
+    <section className="transport-bar" aria-label="Playback controls">
       <div className="playback-buttons">
         <button type="button" className="icon-button" onClick={playback.jumpToStart} disabled={disabled} title="First frame (Home)">
           <Icon path={ICONS.start} />
@@ -77,17 +79,15 @@ export function PlaybackBar({ playback, disabled = false }: Props) {
           value={frame}
           disabled={disabled}
           aria-label="Seek frame"
-          style={{ '--progress': `${progress}%` } as React.CSSProperties}
+          style={{ '--progress': `${progress}%` } as CSSProperties}
           onChange={(event) => playback.seek(Number(event.currentTarget.value))}
         />
       </div>
 
-      <div className="playback-readout">
-        <span className="readout-strong">
-          {frame} / {maxFrame}
-        </span>
-        <span className="readout-muted">{formatTime(seconds)}</span>
-      </div>
+      <span className="readout-strong">
+        {frame} / {maxFrame}
+      </span>
+      <span className="readout-muted">{formatTime(seconds)}</span>
     </section>
   )
 }

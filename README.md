@@ -20,6 +20,7 @@ Data lives on Hugging Face; the site is a static app on GitHub Pages.
 pip install pyarrow imageio-ffmpeg
 
 python tools/reorganize.py <capture_dir>      # FreeMoCap folders -> capture bundle
+python tools/build_variants.py <capture_dir>  # compact marker parquet per detector (3D viewer)
 python tools/verify_bundle.py <capture_dir>   # 155 checks, exit 0 only when clean
 python tools/make_catalog.py data             # regenerate data/catalog.json
 ```
@@ -49,7 +50,8 @@ it stays reachable while the page scrolls. Keyboard: `Space` play/pause, `←`/`
 ## Status
 
 Implemented: the organizer, the verifier, the catalog generator, the data server, and a first
-draft of the viewer — capture selector, detector selector, sticky transport, and the five
-annotated videos on one frame clock.
+draft of the viewer — capture selector, detector selector, sticky transport, five annotated videos
+on one frame clock, and a 3D marker panel fed by the compact per-variant Parquet.
 
-Not yet: the 3D viewport, charts, and side-by-side comparison of two datasets.
+Not yet: charts, the two side columns of the detail panel, and side-by-side comparison of two
+datasets.

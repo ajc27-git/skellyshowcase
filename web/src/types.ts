@@ -88,6 +88,17 @@ export interface DetectorMedia {
   files: MediaFile[]
 }
 
+export interface VariantFile {
+  variant: string
+  parquet: string
+  bytes: number
+  sha256: string
+  channel: string
+  markers: number
+  connections: number
+  frame_count: number
+}
+
 export interface CaptureDetector {
   detector_key: string
   label: string
@@ -98,6 +109,8 @@ export interface CaptureDetector {
   channels: string[]
   archive: DetectorArchive
   media: DetectorMedia
+  /** Compact per-variant marker data, written by tools/build_variants.py. */
+  variants?: VariantFile[]
 }
 
 export interface CaptureTiming {

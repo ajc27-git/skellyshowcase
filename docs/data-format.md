@@ -140,9 +140,8 @@ captures/
         annotated_videos/            # as produced by FreeMoCap
       media/
         annotated/cam0.annotated.mp4 # derived: faststart, GOP 12, CRF 26
-    variants/<detector_dir>/         # generated, derived from archive/
-      cams-0-1-2-3-4__tri-min3-oroff.parquet
-      cams-0-1-2-3-4__tri-min3-oroff_diag.parquet
+      variants/                      # derived from archive/ by tools/build_variants.py
+        cams-0-1-2-3-4__tri-min3-oroff.parquet
 ```
 
 `raw/` holds exactly one copy of the synchronized videos for the capture — the two recordings
@@ -568,7 +567,36 @@ What it does, in order:
 5. writes `index.json` with a SHA-256 for every file it references.
 
 It never modifies a Parquet and never overwrites an `archive/` file, so the archive stays
-byte-identical to what FreeMoCap wrote.
+byte-identical to what FreeMoCap wrote. Re-running it preserves the `variants` section that
+`build_variants.py` writes.
+
+### `tools/build_variants.py`
+
+```
+python tools/build_variants.py <capture_dir> [--channel KEYPOINTS_3D]
+```
+
+Writes the compact per-variant marker file the 3D viewer reads, and records it in `index.json`.
+One row per frame, `frame_number` and `timestamp_s`, then three float32 columns per marker
+(`<marker>.x/y/z`), with the marker definition embedded as schema metadata under
+`skellyshowcase.variant`:
+
+```jsonc
+{ "detector_key": "mp-wholebody-heavy-a5824c2f", "variant": "cams-0-1-2-3-4__tri-min3-oroff",
+  "channel": "KEYPOINTS_3D", "units": "mm", "basis": "blender_x_right_y_forward_z_up",
+  "frame_count": 1275,
+  "markers": ["nose", "left_eye_inner", "…"],
+  "connections": [["nose","left_eye_inner"], ["left_eye_inner","left_eye"], "…"] }
+```
+
+The marker list and the bone pairs come from the recording, so the file is self-describing: Mediapipe
+yields 247 markers and 213 connections, RTMW 169 and 136, with different names. Nothing in the viewer
+hard-codes a skeleton.
+
+Measured: 4.83 MB (Mediapipe) and 3.09 MB (RTMW) instead of the 61.1/46.1 MB archives. Compression is
+**snappy, not zstd**: float32 coordinates barely compress (zstd saves 6%), and zstd would force the
+browser to load a decompressor — snappy is built into `hyparquet`, keeping the app 300 kB gzipped
+smaller.
 
 ### `tools/verify_bundle.py`
 
@@ -580,8 +608,10 @@ python tools/verify_bundle.py <capture_dir>
 directories, contiguous camera ordinals, every referenced SHA-256, and — reading the Parquet rather
 than the index — frame count, fps, camera ids and camera geometry, plus a recomputed `detector_key`.
 For each derived video it parses the MP4 itself: `moov` before `mdat`, decoded frame count equal to
-the frame grid, duration equal to `frames / fps`, and maximum keyframe gap ≤ the declared GOP. It
-also fails if two files over 1 MB share a SHA-256.
+the frame grid, duration equal to `frames / fps`, and maximum keyframe gap ≤ the declared GOP. For
+each marker file it compares the embedded metadata against the index (detector, variant, marker and
+connection counts, frame count). A missing `raw/` is a warning, not a failure: it is optional and is
+not shipped.
 
 Exit code is 0 only when every check passes.
 
@@ -589,12 +619,10 @@ Exit code is 0 only when every check passes.
 
 ```
 Basic_5cam_1080p_60fps   checks 155   failures 0   warnings 0
-  raw                  198.85 MB      (not shipped)
-  mediapipe_heavy      107.68 MB
-  rtmw_high_res         93.86 MB
-  referenced total     400.38 MB
+  mediapipe_heavy      112.51 MB      (47.9 media + 4.8 markers + 64.1 archive)
+  rtmw_high_res         96.95 MB      (45.4 media + 3.1 markers + 46.1 archive)
+  referenced total     209.46 MB      (raw/ deleted after the backup kept it out of the bundle)
 ```
 
-Transcoding reduced the annotated media from 116.5 MB + 127.2 MB to 41.5 MB + 45.4 MB, and the
-whole capture from 728.2 MB to 625.5 MB. SSIM against the archive originals is 0.993 for both
-detectors, so CRF 26 is not visibly lossy for overlay video.
+Transcoding reduced the annotated media from 116.5 MB + 127.2 MB to 41.5 MB + 45.4 MB. SSIM against
+the archive originals is 0.993 for both detectors, so CRF 26 is not visibly lossy for overlay video.

@@ -3,13 +3,16 @@ interface Option {
   label: string
 }
 
-interface Props {
-  id: string
-  label: string
+export interface SelectConfig {
   value: string
   options: Option[]
   onChange: (value: string) => void
   disabled?: boolean
+}
+
+interface Props extends SelectConfig {
+  id: string
+  label: string
 }
 
 export function Picker({ id, label, value, options, onChange, disabled = false }: Props) {

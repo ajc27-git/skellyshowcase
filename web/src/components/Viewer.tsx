@@ -1,18 +1,26 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { assetUrl } from '../config'
+import { ChartPanel } from '../charts/ChartPanel'
+import { useVariant } from '../hooks/useVariant'
 import { usePlayback } from '../playback/usePlayback'
 import type { CaptureDetector, CaptureIndex } from '../types'
-import { PlaybackBar } from './PlaybackBar'
+import { MarkerViewer3D } from './MarkerViewer3D'
+import type { SelectConfig } from './Picker'
+import { TopBar } from './TopBar'
+import { TransportBar } from './TransportBar'
 import { VideoRow, type VideoSource } from './VideoRow'
 
 interface Props {
   capturePath: string
   index: CaptureIndex
   detector: CaptureDetector
+  captureSelect: SelectConfig
+  detectorSelect: SelectConfig
 }
 
 /** Everything that depends on one (capture, detector) pair. Remounted when either changes. */
-export function Viewer({ capturePath, index, detector }: Props) {
+export function Viewer({ capturePath, index, detector, captureSelect, detectorSelect }: Props) {
+  const [videosVisible, setVideosVisible] = useState(true)
   const fps = index.timing.fps_nominal
   const frameCount = index.timing.frame_count
 
@@ -69,18 +77,13 @@ export function Viewer({ capturePath, index, detector }: Props) {
   }, [toggle, step, jumpToStart, jumpToEnd])
 
   const missing = cameras.length - videos.length
-  const variant = detector.archive.runs[0]?.variant ?? detector.detector_key
+  const variantFile = detector.variants?.[0]
+  const markersUrl = variantFile ? assetUrl(`${capturePath}/${variantFile.parquet}`) : null
+  const variant = useVariant(markersUrl)
 
   return (
     <>
-      <p className="viewer-meta">
-        <span>{variant}</span>
-        <span>
-          {cameras.length} cameras · {frameCount} frames · {fps.toFixed(2)} fps
-        </span>
-      </p>
-
-      <PlaybackBar playback={playback} disabled={!videos.length} />
+      <TopBar capture={captureSelect} detector={detectorSelect} fps={fps} />
 
       {missing > 0 && (
         <p className="notice warn">
@@ -88,7 +91,54 @@ export function Viewer({ capturePath, index, detector }: Props) {
         </p>
       )}
 
-      <VideoRow videos={videos} register={playback.register} />
+      <main className={`showcase-layout${videosVisible ? '' : ' videos-collapsed'}`}>
+        <section className="video-panel" aria-label="Videos">
+          <div className="video-panel-header">
+            {videosVisible && <span className="panel-title">Videos</span>}
+            <button
+              type="button"
+              className="video-panel-toggle"
+              onClick={() => setVideosVisible((visible) => !visible)}
+              aria-label={videosVisible ? 'Hide videos' : 'Show videos'}
+              aria-expanded={videosVisible}
+              title={videosVisible ? 'Hide videos' : 'Show videos'}
+            >
+              {videosVisible ? '<' : '>'}
+            </button>
+          </div>
+          <div className="video-panel-content" hidden={!videosVisible}>
+            <VideoRow videos={videos} register={playback.register} />
+          </div>
+        </section>
+
+        <section className="detail-panel">
+          <ChartPanel
+            dataset={variant.data?.chart ?? null}
+            loading={variant.loading}
+            error={variant.error}
+            frame={playback.frame}
+            isPlaying={playback.isPlaying}
+            seek={playback.seek}
+          />
+          <div className="panel-cell">
+            <span className="panel-title">3D Viewer</span>
+            {markersUrl ? (
+              <MarkerViewer3D
+                data={variant.data}
+                loading={variant.loading}
+                error={variant.error}
+                frame={playback.frame}
+              />
+            ) : (
+              <p className="panel-hint">
+                No marker data. Run <code>tools/build_variants.py</code> for this capture.
+              </p>
+            )}
+          </div>
+        </section>
+      </main>
+
+      <TransportBar playback={playback} disabled={!videos.length} />
     </>
   )
 }
