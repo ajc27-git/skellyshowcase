@@ -1,3 +1,5 @@
+export type AnalysisMode = 'single' | 'comparison'
+
 export interface CatalogDetector {
   detector_key: string
   label: string | null
@@ -121,6 +123,14 @@ export interface CaptureTiming {
   last_timestamp_s: number
 }
 
+export interface CaptureCameraSet {
+  camera_set: string
+  label: string | null
+  camera_ids: string[]
+  /** detector_key -> variant file stem, e.g. "cams-0-1-2-3-4__tri-min3-oroff". */
+  variants: Record<string, string>
+}
+
 export interface CaptureIndex {
   schema_version: number
   capture_id: string
@@ -128,5 +138,7 @@ export interface CaptureIndex {
   sensor_group: string
   camera_count: number
   cameras: CaptureCamera[]
+  // Optional: older bundles may omit camera subsets.
+  camera_sets?: CaptureCameraSet[]
   detectors: CaptureDetector[]
 }

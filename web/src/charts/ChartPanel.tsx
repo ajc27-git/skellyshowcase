@@ -9,6 +9,10 @@ type XAxis = 'frame' | 'seconds'
 
 interface Props {
   dataset: ChartDataset | null
+  dataset2?: ChartDataset | null
+  comparison?: boolean
+  collapsed?: boolean
+  onToggleCollapse?: () => void
   loading: boolean
   error: string | null
   frame: number
@@ -22,11 +26,14 @@ const MIN_COLS = 1
 const MAX_COLS = 4
 const MIN_SPAN_FRAMES = 10
 
+/** Stable identity for a missing groups list, so memos/effects depending on it do not churn. */
+const EMPTY_GROUPS: ChartGroupData[] = []
+
 function flattenSeries(groups: ChartGroupData[]): ChartSeriesData[] {
   return groups.flatMap((group) => group.series)
 }
 
-export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: Props) {
+export function ChartPanel({ dataset, dataset2 = null, comparison = false, collapsed = false, onToggleCollapse, loading, error, frame, isPlaying, seek }: Props) {
   const [playheadMode, setPlayheadMode] = useState<PlayheadMode>('static')
   const [xAxis, setXAxis] = useState<XAxis>('frame')
   const [rows, setRows] = useState(3)
@@ -34,10 +41,18 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
   const [span, setSpan] = useState<number | null>(null)
   const [movingStart, setMovingStart] = useState(0)
   const [selections, setSelections] = useState<Array<string | null>>([])
+  const [d2Selections, setD2Selections] = useState<Array<string | null>>([])
 
-  const groups = dataset?.groups ?? []
+  const groups = dataset?.groups ?? EMPTY_GROUPS
   const allSeries = useMemo(() => flattenSeries(groups), [groups])
   const seriesById = useMemo(() => new Map(allSeries.map((series) => [series.id, series])), [allSeries])
+
+  const groups2 = dataset2?.groups ?? EMPTY_GROUPS
+  const allSeries2 = useMemo(() => flattenSeries(groups2), [groups2])
+  const seriesById2 = useMemo(
+    () => new Map(allSeries2.map((series) => [series.id, series])),
+    [allSeries2],
+  )
 
   // Reset the time window whenever the dataset changes.
   useEffect(() => {
@@ -55,6 +70,19 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
       Array.from({ length: count }, (_, index) => previous[index] ?? ids[index % Math.max(ids.length, 1)] ?? null),
     )
   }, [dataset, rows, cols, allSeries])
+
+  // Keep the D2 grid in step with the cell count; empty cells default to the matching D1 series id.
+  useEffect(() => {
+    if (!dataset2) {
+      setD2Selections((previous) => (previous.length ? [] : previous))
+      return
+    }
+    const ids = allSeries2.map((series) => series.id)
+    const count = rows * cols
+    setD2Selections((previous) =>
+      Array.from({ length: count }, (_, index) => previous[index] ?? ids[index % Math.max(ids.length, 1)] ?? null),
+    )
+  }, [dataset2, rows, cols, allSeries2])
 
   const frameCount = dataset?.frameCount ?? 1
   const minSpan = Math.min(MIN_SPAN_FRAMES, frameCount)
@@ -96,15 +124,37 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
     })
   }
 
+  const selectSeries2 = (index: number, id: string) => {
+    setD2Selections((previous) => {
+      const next = [...previous]
+      next[index] = id
+      return next
+    })
+  }
+
   const cardCount = rows * cols
   const disabled = !dataset
 
   return (
-    <div className="panel-cell charts-panel">
-      <div className="charts-panel-header">
+    <div className={`panel-cell charts-panel${collapsed ? ' is-collapsed' : ''}`}>
+      <div className="panel-header">
         <span className="panel-title">Charts</span>
+        {onToggleCollapse && (
+          <button
+            type="button"
+            className="video-panel-toggle"
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? 'Show charts' : 'Hide charts'}
+            aria-expanded={!collapsed}
+            title={collapsed ? 'Show charts' : 'Hide charts'}
+          >
+            {collapsed ? '>' : '<'}
+          </button>
+        )}
       </div>
 
+      {!collapsed && (
+        <>
       <div className="charts-options">
         <div className="chart-option">
           <span className="chart-option-label">Playhead</span>
@@ -215,6 +265,8 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
           {Array.from({ length: cardCount }, (_, index) => {
             const selection = selections[index] ?? null
             const series = selection ? seriesById.get(selection) ?? null : null
+            const selection2 = d2Selections[index] ?? null
+            const series2 = selection2 ? seriesById2.get(selection2) ?? null : null
             return (
               <ChartCard
                 key={index}
@@ -222,16 +274,23 @@ export function ChartPanel({ dataset, loading, error, frame, isPlaying, seek }: 
                 groups={groups}
                 series={series}
                 selection={selection}
+                comparison={comparison}
+                groups2={groups2}
+                series2={series2}
+                selection2={selection2}
                 view={view}
                 frame={frame}
                 xAxis={xAxis}
                 colorIndex={index}
                 onSelect={(id) => selectSeries(index, id)}
+                onSelect2={(id) => selectSeries2(index, id)}
                 onSeek={seek}
               />
             )
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   )

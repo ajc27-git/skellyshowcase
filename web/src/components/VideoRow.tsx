@@ -80,7 +80,8 @@ interface TileProps {
   width: number
   column: number
   row: number
-  register: (ordinal: number, element: HTMLVideoElement | null) => void
+  keyPrefix: string
+  register: (key: string, element: HTMLVideoElement | null) => void
   onAspectRatio: (ordinal: number, aspectRatio: number) => void
 }
 
@@ -90,15 +91,17 @@ function VideoTile({
   width,
   column,
   row,
+  keyPrefix,
   register,
   onAspectRatio,
 }: TileProps) {
   const ref = useRef<HTMLVideoElement | null>(null)
 
   useEffect(() => {
-    register(video.ordinal, ref.current)
-    return () => register(video.ordinal, null)
-  }, [video.ordinal, register])
+    const key = `${keyPrefix}${video.ordinal}`
+    register(key, ref.current)
+    return () => register(key, null)
+  }, [video.ordinal, keyPrefix, register])
 
   return (
     <figure
@@ -125,13 +128,14 @@ function VideoTile({
 
 interface Props {
   videos: VideoSource[]
-  register: (ordinal: number, element: HTMLVideoElement | null) => void
+  keyPrefix?: string
+  register: (key: string, element: HTMLVideoElement | null) => void
 }
 
 /**
  * The one- or two-column arrangement maximizes total video area while preserving each video's ratio.
  */
-export const VideoRow = memo(function VideoRow({ videos, register }: Props) {
+export const VideoRow = memo(function VideoRow({ videos, keyPrefix = '', register }: Props) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const [aspectRatios, setAspectRatios] = useState<Record<number, number>>({})
   const [layout, setLayout] = useState<VideoLayout | null>(null)
@@ -200,6 +204,7 @@ export const VideoRow = memo(function VideoRow({ videos, register }: Props) {
             width={layout.tileWidth}
             column={column}
             row={row}
+            keyPrefix={keyPrefix}
             register={register}
             onAspectRatio={onAspectRatio}
           />

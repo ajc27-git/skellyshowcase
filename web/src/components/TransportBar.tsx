@@ -20,7 +20,10 @@ const ICONS = {
   pause: 'M7 5h4v14H7zm6 0h4v14h-4z',
   next: 'M8.5 5.5v13L18 12zM6 5h2v14H6z',
   end: 'M16 5h2v14h-2zM6 5l9 7-9 7z',
+  loop: 'M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z',
 } as const
+
+const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2]
 
 function formatTime(seconds: number): string {
   const whole = Math.floor(seconds)
@@ -39,7 +42,7 @@ interface Props {
 
 /** Fixed bottom panel: the only transport. Everything else derives from this frame clock. */
 export function TransportBar({ playback, disabled = false }: Props) {
-  const { frame, maxFrame, fps, isPlaying } = playback
+  const { frame, maxFrame, fps, isPlaying, speed, loop, setSpeed, toggleLoop } = playback
   const progress = maxFrame > 0 ? (frame / maxFrame) * 100 : 0
   const seconds = frame / fps
 
@@ -88,6 +91,36 @@ export function TransportBar({ playback, disabled = false }: Props) {
         {frame} / {maxFrame}
       </span>
       <span className="readout-muted">{formatTime(seconds)}</span>
+
+      <div className="transport-options">
+        <label className="transport-speed">
+          <span className="transport-option-label">Speed</span>
+          <select
+            value={speed}
+            disabled={disabled}
+            aria-label="Playback speed"
+            title="Playback speed"
+            onChange={(event) => setSpeed(Number(event.currentTarget.value))}
+          >
+            {PLAYBACK_SPEEDS.map((value) => (
+              <option key={value} value={value}>
+                {value}x
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          className={`icon-button${loop ? ' active' : ''}`}
+          onClick={toggleLoop}
+          disabled={disabled}
+          aria-pressed={loop}
+          aria-label={loop ? 'Disable loop' : 'Enable loop'}
+          title={loop ? 'Loop on' : 'Loop off'}
+        >
+          <Icon path={ICONS.loop} />
+        </button>
+      </div>
     </section>
   )
 }

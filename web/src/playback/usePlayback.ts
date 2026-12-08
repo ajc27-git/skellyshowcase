@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** Minimal shape of the frame-callback metadata this clock reads. */
 interface FrameMetadata {
@@ -8,7 +8,8 @@ interface FrameMetadata {
 interface Options {
   fps: number
   frameCount: number
-  ordinals: number[]
+  /** Registration key of the video that drives the clock (the lowest visible ordinal of D1). */
+  leaderKey: string
 }
 
 export interface PlaybackController {
@@ -17,6 +18,10 @@ export interface PlaybackController {
   frameCount: number
   fps: number
   isPlaying: boolean
+  speed: number
+  setSpeed: (speed: number) => void
+  loop: boolean
+  toggleLoop: () => void
   play: () => void
   pause: () => void
   toggle: () => void
@@ -24,7 +29,7 @@ export interface PlaybackController {
   seek: (frame: number) => void
   jumpToStart: () => void
   jumpToEnd: () => void
-  register: (ordinal: number, element: HTMLVideoElement | null) => void
+  register: (key: string, element: HTMLVideoElement | null) => void
 }
 
 const UI_PUSH_INTERVAL_MS = 50
@@ -37,22 +42,31 @@ const DRIFT_TOLERANCE_FRAMES = 2
  * frame, and every other video is corrected only when it drifts more than two frames. Seeking is
  * issued to every video, so a paused step lands on the same frame everywhere.
  */
-export function usePlayback({ fps, frameCount, ordinals }: Options): PlaybackController {
+export function usePlayback({ fps, frameCount, leaderKey }: Options): PlaybackController {
   const maxFrame = Math.max(frameCount - 1, 0)
   const [frame, setFrame] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
+  const [speed, setSpeed] = useState(1)
+  const [loop, setLoop] = useState(false)
+  const [loopEpoch, setLoopEpoch] = useState(0)
   const frameRef = useRef(0)
   const playingRef = useRef(false)
-  const elementsRef = useRef(new Map<number, HTMLVideoElement>())
+  const speedRef = useRef(1)
+  const loopRef = useRef(false)
+  const elementsRef = useRef(new Map<string, HTMLVideoElement>())
   const lastPushRef = useRef(0)
 
-  const ordinalKey = ordinals.join(',')
-  const leaderOrdinal = useMemo(
-    () => (ordinals.length ? Math.min(...ordinals) : -1),
-    // ordinals is a fresh array each render; the joined value is the stable identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ordinalKey],
-  )
+  // Apply playback rate and native looping to every registered video.
+  useEffect(() => {
+    speedRef.current = speed
+    elementsRef.current.forEach((element) => {
+      element.playbackRate = speed
+    })
+  }, [speed])
+
+  useEffect(() => {
+    loopRef.current = loop
+  }, [loop])
 
   const pushFrame = useCallback((value: number, force = false) => {
     frameRef.current = value
@@ -95,12 +109,13 @@ export function usePlayback({ fps, frameCount, ordinals }: Options): PlaybackCon
   )
 
   const register = useCallback(
-    (ordinal: number, element: HTMLVideoElement | null) => {
+    (key: string, element: HTMLVideoElement | null) => {
       if (!element) {
-        elementsRef.current.delete(ordinal)
+        elementsRef.current.delete(key)
         return
       }
-      elementsRef.current.set(ordinal, element)
+      elementsRef.current.set(key, element)
+      element.playbackRate = speedRef.current
       const time = frameRef.current / fps
       if (Math.abs(element.currentTime - time) > 1e-3) {
         try {
@@ -128,20 +143,22 @@ export function usePlayback({ fps, frameCount, ordinals }: Options): PlaybackCon
     else play()
   }, [pause, play])
 
+  const toggleLoop = useCallback(() => setLoop((value) => !value), [])
+
   const step = useCallback((delta: number) => seekInternal(frameRef.current + delta, true), [seekInternal])
   const seek = useCallback((target: number) => seekInternal(target, true), [seekInternal])
   const jumpToStart = useCallback(() => seekInternal(0, true), [seekInternal])
   const jumpToEnd = useCallback(() => seekInternal(maxFrame, true), [seekInternal])
 
   useEffect(() => {
-    if (!isPlaying || leaderOrdinal < 0) return
-    const leader = elementsRef.current.get(leaderOrdinal)
+    if (!isPlaying || !leaderKey) return
+    const leader = elementsRef.current.get(leaderKey)
     if (!leader) return
 
     const correctFollowers = (leaderTime: number) => {
       const tolerance = DRIFT_TOLERANCE_FRAMES / fps
-      elementsRef.current.forEach((element, ordinal) => {
-        if (ordinal === leaderOrdinal) return
+      elementsRef.current.forEach((element, key) => {
+        if (key === leaderKey) return
         if (Math.abs(element.currentTime - leaderTime) > tolerance) {
           try {
             element.currentTime = leaderTime
@@ -153,6 +170,18 @@ export function usePlayback({ fps, frameCount, ordinals }: Options): PlaybackCon
     }
 
     const onEnded = () => {
+      if (loopRef.current) {
+        // Restart from the first frame. The epoch bump re-runs this effect, which re-registers
+        // requestVideoFrameCallback from the seeked leader so the clock (and charts/3D) resumes.
+        seekInternal(0, false)
+        playingRef.current = true
+        setIsPlaying(true)
+        elementsRef.current.forEach((element) => {
+          void element.play().catch(() => undefined)
+        })
+        setLoopEpoch((value) => value + 1)
+        return
+      }
       pause()
       setFrame(maxFrame)
       frameRef.current = maxFrame
@@ -186,7 +215,7 @@ export function usePlayback({ fps, frameCount, ordinals }: Options): PlaybackCon
       if (animationHandle) cancelAnimationFrame(animationHandle)
       leader.removeEventListener('ended', onEnded)
     }
-  }, [isPlaying, leaderOrdinal, fps, maxFrame, pause, pushFrame])
+  }, [isPlaying, leaderKey, fps, maxFrame, pause, pushFrame, seekInternal, loopEpoch])
 
   return {
     frame,
@@ -194,6 +223,10 @@ export function usePlayback({ fps, frameCount, ordinals }: Options): PlaybackCon
     frameCount,
     fps,
     isPlaying,
+    speed,
+    setSpeed,
+    loop,
+    toggleLoop,
     play,
     pause,
     toggle,

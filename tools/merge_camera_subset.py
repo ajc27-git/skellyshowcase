@@ -1,0 +1,267 @@
+"""Merge single-detector camera-subset recordings into an existing capture bundle.
+
+A subset recording must use a *subset* of the capture's cameras (matched by ``camera_id``) and the
+same detector settings as an existing detector (so its ``detector_key`` matches). For each input
+recording this:
+
+  * builds a compact variant Parquet under ``<detector>/variants/<variant_key>.parquet`` using the
+    capture's camera ordinals in the variant key (not the recording's own 0..n-1),
+  * copies the recording's archive Parquet + recording_info into ``<detector>/archive-<set>/`` for
+    provenance,
+  * appends the variant entry to the detector and records a ``camera_sets`` entry.
+
+Annotated media is **shared** with the full-camera variants: the per-camera 2D annotations depend
+only on the detector, so no video is duplicated (see docs/data-format.md §5.3).
+
+Usage:
+    python tools/merge_camera_subset.py <capture_dir> <label> <recording_dir> [<recording_dir> ...]
+
+Example:
+    python tools/merge_camera_subset.py data/Basic_5cam_1080p_60fps "3 cameras" \\
+        data/Basic_3cam_1080p_60fps_MediapipeHeavy \\
+        data/Basic_3cam_1080p_60fps_RTMWHighRes
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from reorganize import (  # noqa: E402
+    canonical_digest,
+    detector_slug,
+    read_recording,
+    sha256,
+    variant_key,
+)
+from build_variants import (  # noqa: E402
+    CHANNEL_SPECS,
+    VARIANT_METADATA_KEY,
+    marker_connections,
+    read_channel,
+)
+
+
+def build_variant_parquet(
+    parquet: Path,
+    output: Path,
+    *,
+    detector_key: str,
+    detector_label: str,
+    variant: str,
+    fps: float,
+    channel: str = "KEYPOINTS_3D",
+) -> dict:
+    """Write one compact variant file. Mirrors tools/build_variants.py for a subset recording."""
+    metadata_bytes = pq.ParquetFile(parquet).metadata.metadata
+    if b"freemocap.recording" not in metadata_bytes:
+        raise SystemExit(f"{parquet.name}: no freemocap.recording metadata")
+    recording = json.loads(metadata_bytes[b"freemocap.recording"].decode("utf-8"))
+
+    columns: dict[str, pa.Array] = {}
+    channels_meta: dict[str, dict] = {}
+    base_frames: list[int] | None = None
+    marker_names: list[str] = []
+    connections_out: list[list[str]] = []
+
+    for spec in CHANNEL_SPECS:
+        grid, frames, timestamps, names, components = read_channel(
+            parquet, spec["channel"], spec["source"]
+        )
+        if base_frames is None:
+            base_frames = frames
+            columns["frame_number"] = pa.array(np.asarray(frames, dtype=np.int32), type=pa.int32())
+            columns["timestamp_s"] = pa.array(
+                np.asarray(timestamps, dtype=np.float64), type=pa.float64()
+            )
+        elif frames != base_frames:
+            raise SystemExit(
+                f"{parquet.name}: {spec['channel']} is not aligned with KEYPOINTS_3D "
+                f"({len(frames)} vs {len(base_frames)} frames)"
+            )
+
+        if spec["kind"] == "trajectory":
+            if [component.lower() for component in components] != ["x", "y", "z"]:
+                raise SystemExit(
+                    f"{parquet.name}: {spec['channel']} has unexpected components {components}"
+                )
+            for position, name in enumerate(names):
+                for axis, component in enumerate(components):
+                    column = spec["column"].format(name=name, component=component)
+                    columns[column] = pa.array(grid[:, position, axis], type=pa.float32())
+            meta_components = ["x", "y", "z"]
+        else:
+            for position, name in enumerate(names):
+                column = spec["column"].format(name=name)
+                columns[column] = pa.array(grid[:, position, 0], type=pa.float32())
+            meta_components = ["value"]
+
+        channels_meta[spec["channel"]] = {
+            "kind": spec["kind"],
+            "label": spec["label"],
+            "units": spec["units"],
+            "names": names,
+            "components": meta_components,
+            "column": spec["column"],
+        }
+
+        if spec["channel"] == "KEYPOINTS_3D":
+            marker_names = names
+            connections_out = marker_connections(recording, names)
+
+    table = pa.table(columns)
+    metadata = {
+        "detector_key": detector_key,
+        "detector_label": detector_label,
+        "variant": variant,
+        "channel": channel,
+        "units": "mm",
+        "reference_frame": "calibrated_world",
+        "basis": "blender_x_right_y_forward_z_up",
+        "fps_nominal": fps,
+        "frame_count": len(base_frames or []),
+        "markers": marker_names,
+        "connections": connections_out,
+        "channels": channels_meta,
+    }
+    table = table.replace_schema_metadata(
+        {VARIANT_METADATA_KEY: json.dumps(metadata, separators=(",", ":"))}
+    )
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(table, output, compression="snappy", row_group_size=256)
+
+    return {
+        "variant": variant,
+        "parquet": str(output.relative_to(output.parents[2])).replace("\\", "/"),
+        "bytes": output.stat().st_size,
+        "sha256": sha256(output),
+        "channel": channel,
+        "markers": len(marker_names),
+        "connections": len(connections_out),
+        "frame_count": len(base_frames or []),
+    }
+
+
+def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: bool) -> int:
+    index_path = capture / "index.json"
+    if not index_path.is_file():
+        raise SystemExit(f"{capture}: missing index.json")
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+
+    detectors = {detector["detector_key"]: detector for detector in index["detectors"]}
+    camera_by_id = {camera["camera_id"]: camera for camera in index["cameras"]}
+    ordinal_to_id = {camera["ordinal"]: camera["camera_id"] for camera in index["cameras"]}
+    fps = index["timing"]["fps_nominal"]
+
+    camera_sets: dict[str, dict] = {}
+
+    for recording_dir in recording_dirs:
+        parquet = next(recording_dir.glob("*_data.parquet"), None)
+        if parquet is None:
+            raise SystemExit(f"{recording_dir}: no *_data.parquet")
+        info = read_recording(parquet)
+        detector_key = f"{detector_slug(info)}-{canonical_digest(info['effective_settings'])[:8]}"
+        detector = detectors.get(detector_key)
+        if detector is None:
+            raise SystemExit(
+                f"{recording_dir.name}: detector {detector_key} not present in bundle. "
+                f"Available: {', '.join(detectors)}"
+            )
+
+        ordinals: list[int] = []
+        for camera in info["cameras"]:
+            existing = camera_by_id.get(camera["camera_id"])
+            if existing is None:
+                raise SystemExit(
+                    f"{recording_dir.name}: camera {camera['camera_id']} is not in the capture"
+                )
+            ordinals.append(existing["ordinal"])
+        ordinals = sorted(set(ordinals))
+        camera_set = "-".join(str(ordinal) for ordinal in ordinals)
+        camera_ids = [ordinal_to_id[ordinal] for ordinal in ordinals]
+
+        variant = variant_key(
+            {
+                "cameras": [{"ordinal": ordinal} for ordinal in ordinals],
+                "triangulation": info["triangulation"],
+            }
+        )
+        detector_dir = capture / detector["dir"]
+        output = detector_dir / "variants" / f"{variant}.parquet"
+
+        print(
+            f"{recording_dir.name}: {detector_key} -> cameras {camera_set} "
+            f"({len(camera_ids)}), variant {variant}"
+        )
+
+        if dry_run:
+            continue
+
+        entry = build_variant_parquet(
+            parquet,
+            output,
+            detector_key=detector_key,
+            detector_label=detector["label"],
+            variant=variant,
+            fps=fps,
+        )
+
+        variants = [v for v in detector.get("variants", []) if v["variant"] != variant]
+        variants.append(entry)
+        detector["variants"] = variants
+
+        archive_dir = detector_dir / f"archive-{camera_set}"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(parquet, archive_dir / parquet.name)
+        for inventory in recording_dir.glob("*_recording_info.json"):
+            shutil.copy2(inventory, archive_dir / inventory.name)
+
+        bucket = camera_sets.setdefault(
+            camera_set,
+            {"camera_set": camera_set, "label": label, "camera_ids": camera_ids, "variants": {}},
+        )
+        bucket["variants"][detector_key] = variant
+
+    if dry_run:
+        print("dry run: nothing written")
+        return 0
+
+    existing = {entry["camera_set"]: entry for entry in index.get("camera_sets", [])}
+    for camera_set, bucket in camera_sets.items():
+        if camera_set in existing:
+            existing[camera_set]["variants"].update(bucket["variants"])
+            existing[camera_set]["label"] = bucket["label"]
+            existing[camera_set]["camera_ids"] = bucket["camera_ids"]
+        else:
+            index.setdefault("camera_sets", []).append(bucket)
+
+    index_path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    print(f"updated {index_path.name}: camera sets now {[e['camera_set'] for e in index['camera_sets']]}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Merge camera-subset recordings into a capture bundle")
+    parser.add_argument("capture", type=Path)
+    parser.add_argument("label", help='Camera-set label, e.g. "3 cameras"')
+    parser.add_argument("recordings", type=Path, nargs="+")
+    parser.add_argument("--dry-run", action="store_true")
+    arguments = parser.parse_args()
+    capture = arguments.capture.expanduser().resolve()
+    if not capture.is_dir():
+        raise SystemExit(f"not a directory: {capture}")
+    recordings = [path.expanduser().resolve() for path in arguments.recordings]
+    return merge(capture, arguments.label, recordings, dry_run=arguments.dry_run)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
