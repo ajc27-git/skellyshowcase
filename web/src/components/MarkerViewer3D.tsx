@@ -21,10 +21,20 @@ export function MarkerViewer3D({ data, data2 = null, loading, error, frame }: Pr
     const container = containerRef.current
     if (!container || !data) return
     const layers: MarkerLayer[] = [
-      { data, markerColor: DATASET_COLORS.d1.marker, boneColor: DATASET_COLORS.d1.bone },
+      {
+        data,
+        markerColor: DATASET_COLORS.d1.marker,
+        boneColor: DATASET_COLORS.d1.bone,
+        centerOfMassColor: DATASET_COLORS.d1.centerOfMass,
+      },
     ]
     if (data2) {
-      layers.push({ data: data2, markerColor: DATASET_COLORS.d2.marker, boneColor: DATASET_COLORS.d2.bone })
+      layers.push({
+        data: data2,
+        markerColor: DATASET_COLORS.d2.marker,
+        boneColor: DATASET_COLORS.d2.bone,
+        centerOfMassColor: DATASET_COLORS.d2.centerOfMass,
+      })
     }
     const scene = createMarkerScene(container, layers)
     sceneRef.current = scene

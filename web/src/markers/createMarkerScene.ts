@@ -5,10 +5,13 @@ import {
   GridHelper,
   LineBasicMaterial,
   LineSegments,
+  Mesh,
+  MeshBasicMaterial,
   PerspectiveCamera,
   Points,
   PointsMaterial,
   Scene,
+  SphereGeometry,
   WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -23,6 +26,8 @@ export interface MarkerLayer {
   markerColor: string
   /** Bone (connection) color. */
   boneColor: string
+  /** Center-of-mass sphere color; ignored when the variant carries no center of mass. */
+  centerOfMassColor: string
 }
 
 export interface MarkerScene {
@@ -43,6 +48,9 @@ interface LayerObjects {
   boneColors: Float32Array
   boneGeometry: BufferGeometry
   bones: LineSegments
+  /** frameCount * 3 mm track, or null when the variant has no center of mass. */
+  centerOfMass: Float32Array | null
+  comSphere: Mesh | null
   markerColor: Color
   boneColor: Color
 }
@@ -67,6 +75,10 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
   controls.minDistance = 0.4
   controls.maxDistance = 60
   controls.maxPolarAngle = Math.PI * 0.52
+
+  // One unit-radius sphere shared by every layer; the per-layer scale sets the drawn size once the
+  // scene bounds are known.
+  const comGeometry = new SphereGeometry(1, 24, 16)
 
   const objects: LayerObjects[] = layers.map((layer) => {
     const markerCount = layer.data.names.length
@@ -98,6 +110,26 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
     bones.frustumCulled = false
     scene.add(markerPoints, bones)
 
+    // The center of mass is a single tracked point, so it is a mesh rather than a vertex buffer.
+    // It is transparent and does not write depth, so the skeleton stays readable through it.
+    const centerOfMass = layer.data.centerOfMass
+    const comSphere = centerOfMass
+      ? new Mesh(
+          comGeometry,
+          new MeshBasicMaterial({
+            color: new Color(layer.centerOfMassColor),
+            transparent: true,
+            opacity: 0.35,
+            depthWrite: false,
+          }),
+        )
+      : null
+    if (comSphere) {
+      comSphere.frustumCulled = false
+      comSphere.visible = false
+      scene.add(comSphere)
+    }
+
     return {
       data: layer.data,
       markerCount,
@@ -111,12 +143,22 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
       boneColors,
       boneGeometry,
       bones,
+      centerOfMass,
+      comSphere,
       markerColor: new Color(layer.markerColor),
       boneColor: new Color(layer.boneColor),
     }
   })
 
   const bounds = computeBounds()
+
+  // Sized against the subject rather than a constant, so the sphere reads the same on a standing
+  // capture and on one that fills the whole calibrated volume.
+  const comRadius = Math.max(bounds.radius * 0.048, 0.016)
+  for (const object of objects) {
+    object.comSphere?.scale.setScalar(comRadius)
+  }
+
   const grid = new GridHelper(Math.max(bounds.radius * 2.5, 2.5), 20, 0x39424e, 0x252c35)
   // The calibrated world puts the floor at z = 0, which is y = 0 after the basis conversion. Using
   // the observed minimum instead drops the grid to the lowest marker anywhere in the capture, which
@@ -231,6 +273,18 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
       object.markerGeometry.attributes.color.needsUpdate = true
       object.boneGeometry.attributes.position.needsUpdate = true
       object.boneGeometry.attributes.color.needsUpdate = true
+
+      if (object.comSphere && object.centerOfMass) {
+        const offset = clamped * 3
+        const x = object.centerOfMass[offset]
+        const y = object.centerOfMass[offset + 1]
+        const z = object.centerOfMass[offset + 2]
+        const present = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
+        object.comSphere.visible = present
+        if (present) {
+          object.comSphere.position.set(x * MM_TO_M, z * MM_TO_M, -y * MM_TO_M)
+        }
+      }
     }
     render()
   }
@@ -267,7 +321,9 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
         object.boneGeometry.dispose()
         object.markerPoints.material.dispose()
         object.bones.material.dispose()
+        ;(object.comSphere?.material as MeshBasicMaterial | undefined)?.dispose()
       }
+      comGeometry.dispose()
       grid.geometry.dispose()
       ;(grid.material as LineBasicMaterial).dispose()
       renderer.dispose()

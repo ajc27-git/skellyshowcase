@@ -3,6 +3,19 @@ import type { FileMetaData } from 'hyparquet'
 
 export type ChartGroupKind = 'trajectory' | 'angle'
 
+/**
+ * Canonical chart order for channels. Center of mass is a single point, so it leads the
+ * trajectory series; anything not listed keeps the order the variant declares. This ordering is
+ * applied once, when the series are built, so every consumer (the default chart grid, the series
+ * dropdown) sees the same sequence.
+ */
+const CHANNEL_PRIORITY = ['DERIVED_POINTS']
+
+export function channelRank(channel: string): number {
+  const index = CHANNEL_PRIORITY.indexOf(channel)
+  return index === -1 ? CHANNEL_PRIORITY.length : index
+}
+
 /** One plottable series: a scalar sampled once per frame. */
 export interface ChartSeriesData {
   /** Unique within a dataset, e.g. `KEYPOINTS_3D:nose:x`. */
@@ -44,6 +57,11 @@ export interface MarkerData {
   frameCount: number
   units: string
   basis: string
+  /**
+   * frameCount * 3, millimetres in the calibrated_world basis: the standard_human center of mass.
+   * Null when the variant carries no `DERIVED_POINTS/center_of_mass` channel. NaN = frame missing.
+   */
+  centerOfMass: Float32Array | null
   /** Every chartable channel the variant carries (trajectories + angles). */
   chart: ChartDataset
 }
@@ -187,9 +205,13 @@ export async function loadMarkers(url: string, signal?: AbortSignal): Promise<Ma
   }
   const channelSpecs =
     spec.channels && Object.keys(spec.channels).length > 0 ? spec.channels : fallbackChannels
+  // Array.prototype.sort is stable, so equal ranks keep the order the variant declares.
+  const orderedChannels = Object.entries(channelSpecs).sort(
+    ([a], [b]) => channelRank(a) - channelRank(b),
+  )
   for (const kind of ['trajectory', 'angle'] as ChartGroupKind[]) {
     const series: ChartSeriesData[] = []
-    for (const [channel, meta] of Object.entries(channelSpecs)) {
+    for (const [channel, meta] of orderedChannels) {
       if (meta.kind !== kind) continue
       const entities = Array.isArray(meta.names) ? meta.names : []
       const components =
@@ -246,6 +268,31 @@ export async function loadMarkers(url: string, signal?: AbortSignal): Promise<Ma
     frameCount,
     units: spec.units ?? 'mm',
     basis: spec.basis ?? 'blender_x_right_y_forward_z_up',
+    centerOfMass: centerOfMassTrack(groups, frameCount),
     chart,
   }
+}
+
+/**
+ * Re-pack the `center_of_mass` chart series into one xyz track for the 3D scene. Reusing the series
+ * means the 3D point and the charts can never disagree about the value.
+ */
+function centerOfMassTrack(groups: ChartGroupData[], frameCount: number): Float32Array | null {
+  const axes = new Map<number, Float32Array>()
+  for (const group of groups) {
+    for (const series of group.series) {
+      if (series.channel !== 'DERIVED_POINTS' || series.entity !== 'center_of_mass') continue
+      const axis = series.component === 'x' ? 0 : series.component === 'y' ? 1 : series.component === 'z' ? 2 : -1
+      if (axis >= 0) axes.set(axis, series.values)
+    }
+  }
+  if (axes.size === 0) return null
+  const track = new Float32Array(frameCount * 3)
+  track.fill(Number.NaN)
+  for (const [axis, values] of axes) {
+    for (let frame = 0; frame < frameCount; frame += 1) {
+      track[frame * 3 + axis] = values[frame]
+    }
+  }
+  return track
 }

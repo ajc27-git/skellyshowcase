@@ -331,6 +331,7 @@ KEYPOINTS_3D/body.nose/x
 KEYPOINTS_3D/body.nose/y
 KEYPOINTS_3D/body.nose/z
 SEGMENT_ORIGINS/pelvis/x
+DERIVED_POINTS/center_of_mass/x
 ROTATIONS_WORLD/pelvis/qw
 ```
 
@@ -358,6 +359,7 @@ Channel→source mapping (from the FreeMoCap Parquet):
 | `RAW_KEYPOINTS_3D` | `RAW_KEYPOINTS_3D` | tracker keypoints | 247 |
 | `LANDMARKS_3D` | `LANDMARKS_3D`, `source = model:standard_human` | model landmarks | 124 |
 | `SEGMENT_ORIGINS` | `SEGMENT_ORIGINS`, `source = model:standard_human` | segments | 61 |
+| `DERIVED_POINTS` | `DERIVED_POINTS`, `source = model:standard_human` | derived points (`center_of_mass`) | 1 |
 | `ROTATIONS_WORLD` | `ROTATIONS_WORLD`, `source = model:standard_human` | segments (WXYZ) | 61 |
 | `JOINT_ANGLES` | `JOINT_ANGLES`, `source = model:standard_human` | joints | 180 |
 

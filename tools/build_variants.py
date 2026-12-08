@@ -8,6 +8,7 @@ plot. This writes them as one self-describing file:
       frame_number (int32), timestamp_s (float64),
       then per marker three float32 columns: <marker>.x, <marker>.y, <marker>.z  (KEYPOINTS_3D)
       then SEGMENT_ORIGINS/<segment>/<x|y|z>                                      (mm)
+      then DERIVED_POINTS/<point>/<x|y|z>                                         (mm)
       then JOINT_ANGLES/<joint>                                                   (rad)
       schema metadata "skellyshowcase.variant" = JSON with markers, connections and a `channels`
       block that tells the browser how to group and chart each channel.
@@ -54,6 +55,14 @@ CHANNEL_SPECS = [
         "label": "Segments",
         "units": "mm",
         "column": "SEGMENT_ORIGINS/{name}/{component}",
+        "source": "model:standard_human",
+    },
+    {
+        "channel": "DERIVED_POINTS",
+        "kind": "trajectory",
+        "label": "Center of mass",
+        "units": "mm",
+        "column": "DERIVED_POINTS/{name}/{component}",
         "source": "model:standard_human",
     },
     {
@@ -134,6 +143,19 @@ def marker_connections(recording: dict, names: list[str]) -> list[list[str]]:
         if pairs:
             return pairs
     return []
+
+
+def merge_variant_entries(existing: list[dict], entry: dict) -> list[dict]:
+    """Add or replace one variant entry, keeping the variants other tools wrote.
+
+    Camera-subset variants (tools/merge_camera_subset.py) share this list. Replacing the whole
+    list would silently unpublish them from index.json while their Parquet files stayed on disk,
+    so entries are merged by variant key instead. Sorted so the order does not depend on which
+    tool ran last.
+    """
+    kept = [item for item in existing if item.get("variant") != entry["variant"]]
+    kept.append(entry)
+    return sorted(kept, key=lambda item: str(item.get("variant")))
 
 
 def camera_ordinals(recording: dict) -> list[dict]:
@@ -276,7 +298,8 @@ def build(capture: Path, channel: str) -> int:
             f"{100 * finite:.1f}% finite, channels: {', '.join(channels_meta)}"
         )
 
-        detector["variants"] = [
+        detector["variants"] = merge_variant_entries(
+            detector.get("variants", []),
             {
                 "variant": variant,
                 "parquet": str(destination.relative_to(capture)).replace("\\", "/"),
@@ -286,8 +309,8 @@ def build(capture: Path, channel: str) -> int:
                 "markers": len(marker_names),
                 "connections": len(connections_out),
                 "frame_count": len(base_frames or []),
-            }
-        ]
+            },
+        )
 
     index_path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
     print(f"updated {index_path.name}")

@@ -46,6 +46,7 @@ from build_variants import (  # noqa: E402
     CHANNEL_SPECS,
     VARIANT_METADATA_KEY,
     marker_connections,
+    merge_variant_entries,
     read_channel,
 )
 
@@ -215,9 +216,7 @@ def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: boo
             fps=fps,
         )
 
-        variants = [v for v in detector.get("variants", []) if v["variant"] != variant]
-        variants.append(entry)
-        detector["variants"] = variants
+        detector["variants"] = merge_variant_entries(detector.get("variants", []), entry)
 
         archive_dir = detector_dir / f"archive-{camera_set}"
         archive_dir.mkdir(parents=True, exist_ok=True)

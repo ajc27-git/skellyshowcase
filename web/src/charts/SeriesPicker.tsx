@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ChartGroupData, ChartSeriesData } from '../markers/loadMarkers'
 import { seriesLabel } from './labels'
-
 interface Props {
   groups: ChartGroupData[]
   value: string | null
@@ -20,6 +19,10 @@ interface GroupBlock {
   channels: ChannelBlock[]
 }
 
+/**
+ * Channel blocks keep the order `loadMarkers` gave them (which puts center of mass first); the
+ * Map below preserves insertion order, so no extra sorting is needed here.
+ */
 function buildBlocks(groups: ChartGroupData[], query: string): GroupBlock[] {
   const needle = query.trim().toLowerCase()
   const blocks: GroupBlock[] = []
