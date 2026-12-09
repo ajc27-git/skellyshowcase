@@ -3,10 +3,12 @@ import { ChartPanel } from '../charts/ChartPanel'
 import { assetUrl } from '../config'
 import { useDatasetSelection, useFamilies } from '../hooks/useDatasetSelection'
 import { useVariant } from '../hooks/useVariant'
+import { DATASET_COLORS } from '../markers/colors'
 import { usePlayback } from '../playback/usePlayback'
 import type { AnalysisMode, CaptureCameraSet, CaptureIndex } from '../types'
 import { DatasetControls, type DatasetControlGroup } from './DatasetControls'
 import { MarkerViewer3D } from './MarkerViewer3D'
+import type { SelectConfig } from './Picker'
 import { TopBar } from './TopBar'
 import { TransportBar } from './TransportBar'
 import { VideoRow, type VideoSource } from './VideoRow'
@@ -155,7 +157,8 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
   const groups: DatasetControlGroup[] = [
     {
       key: 'd1',
-      label: comparison ? 'D1' : undefined,
+      label: comparison ? 'Dataset 1' : undefined,
+      labelColor: DATASET_COLORS.d1.marker,
       detector: d1.detectorSelect,
       model: d1.modelSelect,
       cameras: d1.cameraSelect,
@@ -164,7 +167,8 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
       ? [
           {
             key: 'd2',
-            label: 'D2',
+            label: 'Dataset 2',
+            labelColor: DATASET_COLORS.d2.marker,
             detector: d2.detectorSelect,
             model: d2.modelSelect,
             cameras: d2.cameraSelect,
@@ -201,7 +205,7 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
       )}
 
       <main className={layoutClass}>
-        <DatasetControls groups={groups} fps={fps} />
+        <DatasetControls groups={groups} />
 
         <section className={`video-panel${videosVisible ? '' : ' is-collapsed'}`} aria-label="D1 cameras">
           <div className="video-panel-header">
@@ -238,7 +242,6 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
             loading={variant1.loading}
             error={variant1.error}
             frame={playback.frame}
-            isPlaying={playback.isPlaying}
             seek={playback.seek}
             collapsed={!chartsVisible}
             onToggleCollapse={() => setChartsVisible((value) => !value)}

@@ -79,24 +79,11 @@ body {
   white-space: nowrap;
 }
 
-/* The pickers read as "Capture [select]" on one line; only the stat keeps the stacked label. */
+/* The pickers read as "Capture [select]" on one line. */
 .picker .picker-label {
   font-size: 12px;
   text-transform: none;
   letter-spacing: 0;
-}
-
-.stat {
-  display: flex;
-  flex-direction: row;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.stat-value {
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .picker select {
@@ -424,20 +411,24 @@ input[type='range']::-moz-range-thumb {
   border-radius: 8px;
 }
 
-.dataset-controls .dataset-stat {
-  margin-left: auto;
+/* Single mode: the only dataset group sits centered in the bar. */
+.dataset-controls.is-single {
+  justify-content: center;
+}
+
+/* Comparison mode: each dataset gets its own half, with its controls centered inside that half. */
+.dataset-controls.is-comparison {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 18px;
 }
 
 .dataset-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 8px 18px;
-}
-
-.dataset-group + .dataset-group {
-  padding-left: 16px;
-  border-left: 1px solid var(--border);
 }
 
 .dataset-group-label {
@@ -446,6 +437,7 @@ input[type='range']::-moz-range-thumb {
   text-transform: uppercase;
   letter-spacing: 0.6px;
   color: var(--accent);
+  white-space: nowrap;
 }
 
 .showcase-layout.videos-collapsed {
@@ -836,13 +828,6 @@ input[type='range']::-moz-range-thumb {
 .chart-option-zoom {
   flex: 1 1 220px;
   min-width: 180px;
-}
-
-.chart-option-hint {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .segmented {

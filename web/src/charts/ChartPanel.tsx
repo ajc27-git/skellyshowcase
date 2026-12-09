@@ -16,7 +16,6 @@ interface Props {
   loading: boolean
   error: string | null
   frame: number
-  isPlaying: boolean
   seek: (frame: number) => void
 }
 
@@ -33,7 +32,7 @@ function flattenSeries(groups: ChartGroupData[]): ChartSeriesData[] {
   return groups.flatMap((group) => group.series)
 }
 
-export function ChartPanel({ dataset, dataset2 = null, comparison = false, collapsed = false, onToggleCollapse, loading, error, frame, isPlaying, seek }: Props) {
+export function ChartPanel({ dataset, dataset2 = null, comparison = false, collapsed = false, onToggleCollapse, loading, error, frame, seek }: Props) {
   const [playheadMode, setPlayheadMode] = useState<PlayheadMode>('static')
   const [xAxis, setXAxis] = useState<XAxis>('frame')
   const [rows, setRows] = useState(3)
@@ -240,10 +239,6 @@ export function ChartPanel({ dataset, dataset2 = null, comparison = false, colla
             ))}
           </select>
         </div>
-
-        <span className="chart-option-hint">
-          {isPlaying ? 'Playing' : 'Paused'} · {playheadMode === 'static' ? 'centered' : 'follow'}
-        </span>
       </div>
 
       {loading && !dataset && <p className="panel-hint">Loading chart data…</p>}
