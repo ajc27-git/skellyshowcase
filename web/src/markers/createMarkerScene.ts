@@ -15,10 +15,20 @@ import {
   WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { Material } from 'three'
 import type { MarkerData } from './loadMarkers'
 
 const MM_TO_M = 0.001
 const BACKGROUND = new Color('#0d1117')
+
+/** Points/LineSegments may hold a single material or an array; dispose whichever is present. */
+function disposeMaterial(material: Material | Material[]): void {
+  if (Array.isArray(material)) {
+    for (const entry of material) entry.dispose()
+    return
+  }
+  material.dispose()
+}
 
 export interface MarkerLayer {
   data: MarkerData
@@ -182,8 +192,9 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
   controls.update()
 
   function computeBounds() {
-    const minimum = [Infinity, Infinity, Infinity]
-    const maximum = [-Infinity, -Infinity, -Infinity]
+    const xs: number[] = []
+    const ys: number[] = []
+    const zs: number[] = []
     for (const object of objects) {
       const { data, markerCount } = object
       const step = Math.max(1, Math.floor(data.frameCount / 24))
@@ -194,27 +205,36 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
           const y = data.positions[base + marker * 3 + 1]
           const z = data.positions[base + marker * 3 + 2]
           if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
-          const point = [x * MM_TO_M, z * MM_TO_M, -y * MM_TO_M]
-          for (let axis = 0; axis < 3; axis += 1) {
-            if (point[axis] < minimum[axis]) minimum[axis] = point[axis]
-            if (point[axis] > maximum[axis]) maximum[axis] = point[axis]
-          }
+          xs.push(x * MM_TO_M)
+          ys.push(z * MM_TO_M)
+          zs.push(-y * MM_TO_M)
         }
       }
     }
-    if (!Number.isFinite(minimum[0])) {
+    if (xs.length === 0) {
       return { center: [0, 1, 0] as [number, number, number], radius: 1 }
     }
+
+    // Trim the extremes instead of using min/max. A single marker blown up by triangulation (they
+    // reach hundreds of metres) would otherwise stretch the box enough that the subject renders as
+    // a speck far from the grid. tools/build_variants.py drops those points, but bundles built
+    // before that filter — or a future one that slips through — still frame sanely this way.
+    function span(values: number[]): { low: number; high: number } {
+      const sorted = [...values].sort((a, b) => a - b)
+      const low = sorted[Math.floor((sorted.length - 1) * 0.01)]
+      const high = sorted[Math.min(sorted.length - 1, Math.ceil((sorted.length - 1) * 0.99))]
+      return { low, high }
+    }
+
+    const x = span(xs)
+    const y = span(ys)
+    const z = span(zs)
     const center: [number, number, number] = [
-      (minimum[0] + maximum[0]) / 2,
-      (minimum[1] + maximum[1]) / 2,
-      (minimum[2] + maximum[2]) / 2,
+      (x.low + x.high) / 2,
+      (y.low + y.high) / 2,
+      (z.low + z.high) / 2,
     ]
-    const extent = Math.max(
-      maximum[0] - minimum[0],
-      maximum[1] - minimum[1],
-      maximum[2] - minimum[2],
-    )
+    const extent = Math.max(x.high - x.low, y.high - y.low, z.high - z.low)
     return { center, radius: Math.max(extent / 2, 0.25) }
   }
 
@@ -319,8 +339,8 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
       for (const object of objects) {
         object.markerGeometry.dispose()
         object.boneGeometry.dispose()
-        object.markerPoints.material.dispose()
-        object.bones.material.dispose()
+        disposeMaterial(object.markerPoints.material)
+        disposeMaterial(object.bones.material)
         ;(object.comSphere?.material as MeshBasicMaterial | undefined)?.dispose()
       }
       comGeometry.dispose()

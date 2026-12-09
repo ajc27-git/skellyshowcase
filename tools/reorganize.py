@@ -68,6 +68,21 @@ def log(message: str) -> None:
     print(message, flush=True)
 
 
+def camera_geometry_digest(run: dict) -> str:
+    """Order-independent digest of a run's camera geometry.
+
+    FreeMoCap does not promise a stable order for ``camera_geometry.<group>``: the Mediapipe run
+    lists cam2, cam3 while the RTMW run on the same calibration lists cam3, cam2. Entries are
+    identical per camera id, so sorting by id before hashing keeps the "shared calibration" check
+    meaningful instead of failing on list order alone.
+    """
+    canonical = {
+        group: sorted(entries, key=lambda camera: str(camera.get("id")))
+        for group, entries in run["camera_geometry"].items()
+    }
+    return canonical_digest(canonical)
+
+
 def mp4_top_level_boxes(path: Path) -> list[tuple[str, int, int]]:
     size = path.stat().st_size
     boxes: list[tuple[str, int, int]] = []
@@ -240,7 +255,7 @@ def read_recording(parquet: Path) -> dict:
         "channels": sorted({channel["kind"] for channel in run["channels"]}),
         "reference_frame": run["reference_frames"].get("calibrated_world", {}),
         "models": sorted(run["models"].keys()),
-        "camera_geometry_digest": canonical_digest(run["camera_geometry"]),
+        "camera_geometry_digest": camera_geometry_digest(run),
     }
 
 

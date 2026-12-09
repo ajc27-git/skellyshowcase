@@ -44,7 +44,11 @@ from reorganize import (  # noqa: E402
 )
 from build_variants import (  # noqa: E402
     CHANNEL_SPECS,
+    GROSS_DISTANCE_MM,
+    IMPLAUSIBLE_DISTANCE_MM,
     VARIANT_METADATA_KEY,
+    body_distances,
+    frame_centers,
     marker_connections,
     merge_variant_entries,
     read_channel,
@@ -72,6 +76,8 @@ def build_variant_parquet(
     base_frames: list[int] | None = None
     marker_names: list[str] = []
     connections_out: list[list[str]] = []
+    centers: np.ndarray | None = None
+    contaminated_frames: np.ndarray | None = None
 
     for spec in CHANNEL_SPECS:
         grid, frames, timestamps, names, components = read_channel(
@@ -93,6 +99,22 @@ def build_variant_parquet(
             if [component.lower() for component in components] != ["x", "y", "z"]:
                 raise SystemExit(
                     f"{parquet.name}: {spec['channel']} has unexpected components {components}"
+                )
+            # Same plausibility filter as build_variants.build: keypoints define the per-frame body
+            # center, every other trajectory channel is validated against it.
+            if centers is None:
+                centers = frame_centers(grid)
+                contaminated_frames = np.zeros(len(grid), dtype=bool)
+            distances = body_distances(grid, centers)
+            if spec["channel"] == "DERIVED_POINTS":
+                grid[contaminated_frames] = np.nan
+            rejected_points = np.isfinite(distances) & (
+                distances > spec.get("max_distance_mm", IMPLAUSIBLE_DISTANCE_MM)
+            )
+            grid[rejected_points] = np.nan
+            if spec["channel"] == "KEYPOINTS_3D":
+                contaminated_frames = (np.isfinite(distances) & (distances > GROSS_DISTANCE_MM)).any(
+                    axis=1
                 )
             for position, name in enumerate(names):
                 for axis, component in enumerate(components):

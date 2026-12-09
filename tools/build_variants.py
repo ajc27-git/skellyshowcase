@@ -16,6 +16,10 @@ plot. This writes them as one self-describing file:
 The marker list and bone pairs come from the recording itself, so Mediapipe (247 markers, 213
 connections) and RTMW (169, 136) describe themselves differently in the same format.
 
+Trajectory channels are passed through a plausibility filter: points more than a couple of metres
+from the frame's body center are triangulation failures and are written as NaN (see
+``IMPLAUSIBLE_DISTANCE_MM``). The count per channel is recorded in the variant metadata.
+
 Usage:
     python tools/build_variants.py <capture_dir> [--channel KEYPOINTS_3D]
 """
@@ -24,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -36,10 +41,45 @@ from reorganize import sha256, variant_key  # noqa: E402
 
 VARIANT_METADATA_KEY = "skellyshowcase.variant"
 
+# FreeMoCap's triangulation occasionally collapses a marker hundreds of metres away from the body
+# (Treadmill_6cam_1200p_90fps rtmw_high_res: 89 frames with toes at 60-341 m). Such values are
+# individually finite, so an isfinite() check keeps them, and the 3D viewer then auto-frames the
+# scene around a multi-hundred-metre box, which renders the subject as a speck far from the grid.
+# Across every capture built so far real markers stay within ~1.6 m of the frame's body median, so
+# anything past this radius is a triangulation failure rather than a limb. Points are dropped here
+# instead of in the archive so the FreeMoCap output stays untouched.
+IMPLAUSIBLE_DISTANCE_MM = 2500.0
+
+# A derived point (centre of mass) is a weighted average of body segments, so it can never drift far
+# from the body itself: across every capture so far it stays within ~0.9 m of the marker median. The
+# tighter bound catches the frames where the upstream model inherited blown-up markers (RTMW COM
+# reaches 2.3 m there) while leaving real motion alone.
+IMPLAUSIBLE_DERIVED_DISTANCE_MM = 1500.0
+
+# Far past any limb: only a broken triangulation reaches this. Frames that carry such a marker are
+# flagged so the centre of mass they were averaged into is not published (see build()).
+GROSS_DISTANCE_MM = 10_000.0
+
+
+def frame_centers(grid: np.ndarray) -> np.ndarray:
+    """Per-frame median of the measured points, shape (frames, 3); NaN where a frame has none."""
+    with warnings.catch_warnings():
+        # All-NaN frames are expected (e.g. no triangulation at all); they simply stay NaN.
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmedian(grid, axis=1)
+
+
+def body_distances(grid: np.ndarray, centers: np.ndarray) -> np.ndarray:
+    """Distance of every point from its own frame's body center (NaN where either is missing)."""
+    return np.linalg.norm(grid - centers[:, None, :], axis=2)
+
 # Channels bundled into each variant file, in the order they are written. Each one declares how it
 # is charted: trajectory channels have x/y/z components per name, angle channels are a single
 # scalar per name. `column` is the parquet column name template; `source` narrows the archive to the
 # human skeleton so model:charuco_board rows (calibration artefacts) are not mixed in.
+# `max_distance_mm` is the plausibility bound used by reject_implausible_points (see the constants
+# above); it is measured from the frame's marker median, so the value follows how far that channel's
+# points can legitimately sit from the body.
 CHANNEL_SPECS = [
     {
         "channel": "KEYPOINTS_3D",
@@ -48,6 +88,7 @@ CHANNEL_SPECS = [
         "units": "mm",
         "column": "{name}.{component}",
         "source": None,
+        "max_distance_mm": IMPLAUSIBLE_DISTANCE_MM,
     },
     {
         "channel": "SEGMENT_ORIGINS",
@@ -56,6 +97,7 @@ CHANNEL_SPECS = [
         "units": "mm",
         "column": "SEGMENT_ORIGINS/{name}/{component}",
         "source": "model:standard_human",
+        "max_distance_mm": IMPLAUSIBLE_DISTANCE_MM,
     },
     {
         "channel": "DERIVED_POINTS",
@@ -64,6 +106,7 @@ CHANNEL_SPECS = [
         "units": "mm",
         "column": "DERIVED_POINTS/{name}/{component}",
         "source": "model:standard_human",
+        "max_distance_mm": IMPLAUSIBLE_DERIVED_DISTANCE_MM,
     },
     {
         "channel": "JOINT_ANGLES",
@@ -216,6 +259,9 @@ def build(capture: Path, channel: str) -> int:
         marker_names: list[str] = []
         connections_out: list[list[str]] = []
         markers_grid: np.ndarray | None = None
+        centers: np.ndarray | None = None
+        contaminated_frames: np.ndarray | None = None
+        rejected: dict[str, int] = {}
 
         for spec in CHANNEL_SPECS:
             grid, frames, timestamps, names, components = read_channel(
@@ -238,6 +284,30 @@ def build(capture: Path, channel: str) -> int:
                 if [component.lower() for component in components] != ["x", "y", "z"]:
                     raise SystemExit(
                         f"{parquet.name}: {spec['channel']} has unexpected components {components}"
+                    )
+                # KEYPOINTS_3D comes first and defines the per-frame body center every trajectory
+                # channel is validated against (a centre-of-mass channel would validate against
+                # itself, which never rejects anything).
+                if centers is None:
+                    centers = frame_centers(grid)
+                    contaminated_frames = np.zeros(len(grid), dtype=bool)
+                distances = body_distances(grid, centers)
+                propagated = 0
+                if spec["channel"] == "DERIVED_POINTS":
+                    # The centre of mass is a weighted average of *every* measured marker, so on a
+                    # frame that carried a blown-up marker the stored value is untrustworthy even
+                    # when it looks tame (a single 300 m toe drags it ~2 m). Charting a gap is
+                    # honest; charting that number is not.
+                    propagated = int(np.isfinite(grid[contaminated_frames]).sum())
+                    grid[contaminated_frames] = np.nan
+                rejected_points = np.isfinite(distances) & (
+                    distances > spec.get("max_distance_mm", IMPLAUSIBLE_DISTANCE_MM)
+                )
+                grid[rejected_points] = np.nan
+                rejected[spec["channel"]] = int(rejected_points.sum()) + propagated
+                if spec["channel"] == "KEYPOINTS_3D":
+                    contaminated_frames = (np.isfinite(distances) & (distances > GROSS_DISTANCE_MM)).any(
+                        axis=1
                     )
                 for name_position, name in enumerate(names):
                     for axis, component in enumerate(components):
@@ -280,6 +350,7 @@ def build(capture: Path, channel: str) -> int:
             "markers": marker_names,
             "connections": connections_out,
             "channels": channels_meta,
+            "rejected_outliers": rejected,
         }
         table = table.replace_schema_metadata(
             {VARIANT_METADATA_KEY: json.dumps(metadata, separators=(",", ":"))}
@@ -297,6 +368,10 @@ def build(capture: Path, channel: str) -> int:
             f"({len(connections_out)} connections), {destination.stat().st_size / 1e6:.2f} MB, "
             f"{100 * finite:.1f}% finite, channels: {', '.join(channels_meta)}"
         )
+        dropped = sum(rejected.values())
+        if dropped:
+            detail = ", ".join(f"{channel}={count}" for channel, count in rejected.items() if count)
+            print(f"  rejected {dropped} implausible points far from the body ({detail})")
 
         detector["variants"] = merge_variant_entries(
             detector.get("variants", []),
