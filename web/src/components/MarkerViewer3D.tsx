@@ -1,7 +1,23 @@
-import { useEffect, useRef } from 'react'
-import { createMarkerScene, type MarkerLayer, type MarkerScene } from '../markers/createMarkerScene'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createMarkerScene,
+  markerCategoryOf,
+  MARKER_CATEGORIES,
+  type CategoryVisibility,
+  type MarkerCategory,
+  type MarkerLayer,
+  type MarkerScene,
+} from '../markers/createMarkerScene'
 import { DATASET_COLORS } from '../markers/colors'
 import type { MarkerData } from '../markers/loadMarkers'
+
+const CATEGORY_LABELS: Record<MarkerCategory, string> = {
+  body: 'Body',
+  face: 'Face',
+  hands: 'Hands',
+}
+
+const ALL_VISIBLE: CategoryVisibility = { body: true, face: true, hands: true }
 
 interface Props {
   data: MarkerData | null
@@ -16,6 +32,24 @@ export function MarkerViewer3D({ data, data2 = null, loading, error, frame }: Pr
   const containerRef = useRef<HTMLDivElement | null>(null)
   const sceneRef = useRef<MarkerScene | null>(null)
   const comparison = Boolean(data2)
+  const [visibleCategories, setVisibleCategories] = useState<CategoryVisibility>(ALL_VISIBLE)
+  const visibleCategoriesRef = useRef(visibleCategories)
+
+  // Which categories actually occur in the loaded datasets, so absent groups are disabled.
+  const availableCategories = useMemo(() => {
+    const available: CategoryVisibility = { body: false, face: false, hands: false }
+    for (const dataset of [data, data2]) {
+      if (!dataset) continue
+      for (const name of dataset.names) available[markerCategoryOf(name)] = true
+    }
+    return available
+  }, [data, data2])
+
+  // Declared before the scene-creation effect so the ref is current when a scene is (re)built.
+  useEffect(() => {
+    visibleCategoriesRef.current = visibleCategories
+    sceneRef.current?.setCategoryVisibility(visibleCategories)
+  }, [visibleCategories])
 
   useEffect(() => {
     const container = containerRef.current
@@ -37,6 +71,7 @@ export function MarkerViewer3D({ data, data2 = null, loading, error, frame }: Pr
       })
     }
     const scene = createMarkerScene(container, layers)
+    scene.setCategoryVisibility(visibleCategoriesRef.current)
     sceneRef.current = scene
     return () => {
       scene.dispose()
@@ -51,6 +86,26 @@ export function MarkerViewer3D({ data, data2 = null, loading, error, frame }: Pr
   return (
     <div className="marker-viewer">
       <div className="marker-canvas" ref={containerRef} />
+      {data && !error && (
+        <div className="marker-categories" role="group" aria-label="Marker categories">
+          {MARKER_CATEGORIES.map((category) => (
+            <label className="marker-category" key={category}>
+              <input
+                type="checkbox"
+                checked={visibleCategories[category]}
+                disabled={!availableCategories[category]}
+                onChange={(event) =>
+                  setVisibleCategories((current) => ({
+                    ...current,
+                    [category]: event.target.checked,
+                  }))
+                }
+              />
+              {CATEGORY_LABELS[category]}
+            </label>
+          ))}
+        </div>
+      )}
       {comparison && (
         <div className="marker-legend" aria-label="Dataset colors">
           <span className="marker-legend-item">

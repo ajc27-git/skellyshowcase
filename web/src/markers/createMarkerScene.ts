@@ -21,6 +21,32 @@ import type { MarkerData } from './loadMarkers'
 const MM_TO_M = 0.001
 const BACKGROUND = new Color('#0d1117')
 
+/** The tracker's wholebody groupings the viewer can toggle independently. */
+export type MarkerCategory = 'body' | 'face' | 'hands'
+
+export const MARKER_CATEGORIES: readonly MarkerCategory[] = ['body', 'face', 'hands']
+
+const CATEGORY_INDEX: Record<MarkerCategory, number> = { body: 0, face: 1, hands: 2 }
+
+export interface CategoryVisibility {
+  body: boolean
+  face: boolean
+  hands: boolean
+}
+
+/**
+ * Classify a tracker keypoint by name. FreeMoCap prefixes wholebody markers with their group
+ * (`body_nose`, `left_hand_0004`, `face_0123`), and the RTMW wholebody schema uses the same
+ * `face_` / `left_hand_` / `right_hand_` prefixes for the non-body points, so matching on the
+ * substring is robust across detectors and captures.
+ */
+export function markerCategoryOf(name: string): MarkerCategory {
+  const lower = name.toLowerCase()
+  if (lower.includes('face')) return 'face'
+  if (lower.includes('hand')) return 'hands'
+  return 'body'
+}
+
 /** Points/LineSegments may hold a single material or an array; dispose whichever is present. */
 function disposeMaterial(material: Material | Material[]): void {
   if (Array.isArray(material)) {
@@ -42,6 +68,8 @@ export interface MarkerLayer {
 
 export interface MarkerScene {
   updateFrame: (frame: number) => void
+  /** Toggle marker/bone visibility per wholebody group; applies to every layer at once. */
+  setCategoryVisibility: (visible: CategoryVisibility) => void
   dispose: () => void
 }
 
@@ -49,6 +77,8 @@ interface LayerObjects {
   data: MarkerData
   markerCount: number
   boneCount: number
+  /** CATEGORY_INDEX value per marker, derived from its name. */
+  markerCategory: Uint8Array
   markerPositions: Float32Array
   markerColors: Float32Array
   markerVisible: Uint8Array
@@ -90,9 +120,19 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
   // scene bounds are known.
   const comGeometry = new SphereGeometry(1, 24, 16)
 
+  // Category toggles are global to the scene, so comparison mode hides the same group in both
+  // datasets instead of leaving them out of sync.
+  const categoryVisible = new Uint8Array(MARKER_CATEGORIES.length).fill(1)
+  let currentFrame = 0
+
   const objects: LayerObjects[] = layers.map((layer) => {
     const markerCount = layer.data.names.length
     const boneCount = layer.data.connections.length
+
+    const markerCategory = new Uint8Array(markerCount)
+    for (let index = 0; index < markerCount; index += 1) {
+      markerCategory[index] = CATEGORY_INDEX[markerCategoryOf(layer.data.names[index])]
+    }
 
     const markerPositions = new Float32Array(markerCount * 3)
     const markerColors = new Float32Array(markerCount * 3)
@@ -144,6 +184,7 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
       data: layer.data,
       markerCount,
       boneCount,
+      markerCategory,
       markerPositions,
       markerColors,
       markerVisible: new Uint8Array(markerCount),
@@ -243,8 +284,9 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
   }
 
   function updateFrame(frame: number) {
+    currentFrame = frame
     for (const object of objects) {
-      const { data, markerCount, boneCount } = object
+      const { data, markerCount, boneCount, markerCategory } = object
       const { markerPositions, markerColors, markerVisible, bonePositions, boneColors } = object
       const clamped = Math.min(Math.max(Math.round(frame), 0), data.frameCount - 1)
       const base = clamped * markerCount * 3
@@ -255,8 +297,11 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
         const y = data.positions[base + offset + 1]
         const z = data.positions[base + offset + 2]
         const present = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
-        markerVisible[marker] = present ? 1 : 0
-        if (present) {
+        // Hidden categories are drawn in the background colour (and excluded from bones) rather
+        // than removed, so the buffer layout never changes between frames.
+        const shown = present && categoryVisible[markerCategory[marker]] === 1
+        markerVisible[marker] = shown ? 1 : 0
+        if (shown) {
           markerPositions[offset] = x * MM_TO_M
           markerPositions[offset + 1] = z * MM_TO_M
           markerPositions[offset + 2] = -y * MM_TO_M
@@ -265,7 +310,7 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
           markerPositions[offset + 1] = 0
           markerPositions[offset + 2] = 0
         }
-        const color = present ? object.markerColor : BACKGROUND
+        const color = shown ? object.markerColor : BACKGROUND
         markerColors[offset] = color.r
         markerColors[offset + 1] = color.g
         markerColors[offset + 2] = color.b
@@ -300,13 +345,21 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
         const y = object.centerOfMass[offset + 1]
         const z = object.centerOfMass[offset + 2]
         const present = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)
-        object.comSphere.visible = present
+        // Center of mass is a body-wide point, so it follows the body toggle.
+        object.comSphere.visible = present && categoryVisible[CATEGORY_INDEX.body] === 1
         if (present) {
           object.comSphere.position.set(x * MM_TO_M, z * MM_TO_M, -y * MM_TO_M)
         }
       }
     }
     render()
+  }
+
+  function setCategoryVisibility(visible: CategoryVisibility) {
+    for (const category of MARKER_CATEGORIES) {
+      categoryVisible[CATEGORY_INDEX[category]] = visible[category] ? 1 : 0
+    }
+    updateFrame(currentFrame)
   }
 
   function resize() {
@@ -332,6 +385,7 @@ export function createMarkerScene(container: HTMLElement, layers: MarkerLayer[])
 
   return {
     updateFrame,
+    setCategoryVisibility,
     dispose() {
       observer.disconnect()
       controls.removeEventListener('change', render)

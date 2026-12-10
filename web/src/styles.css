@@ -757,6 +757,45 @@ input[type='range']::-moz-range-thumb {
   border-radius: 50%;
 }
 
+/* Marker category toggles: top-right so they sit opposite the comparison legend. */
+.marker-categories {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(13, 17, 23, 0.72);
+  border: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.marker-category {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.marker-category input {
+  margin: 0;
+  accent-color: var(--accent, #58a6ff);
+  cursor: pointer;
+}
+
+.marker-category input:disabled {
+  cursor: default;
+}
+
+.marker-category:has(input:disabled) {
+  opacity: 0.4;
+}
+
 /* ---------------------------------------------------------------- charts */
 
 .charts-panel {
