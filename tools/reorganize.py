@@ -19,6 +19,7 @@ left alone apart from re-verifying checksums and regenerating ``index.json``.
 
 Usage:
     python tools/reorganize.py <capture_dir> [--dry-run] [--crf 26] [--gop 12] [--force-reencode]
+                                  [--scale 640x480]
 """
 from __future__ import annotations
 
@@ -314,7 +315,16 @@ def variant_key(info: dict) -> str:
 # --------------------------------------------------------------------------- steps
 
 
-def transcode(source: Path, destination: Path, *, ffmpeg: str, crf: int, gop: int, force: bool) -> dict:
+def transcode(
+    source: Path,
+    destination: Path,
+    *,
+    ffmpeg: str,
+    crf: int,
+    gop: int,
+    force: bool,
+    scale: str | None = None,
+) -> dict:
     if destination.exists() and not force and destination.stat().st_mtime >= source.stat().st_mtime:
         log(f"    keep existing {destination.name}")
         return mp4_info(destination)
@@ -325,10 +335,19 @@ def transcode(source: Path, destination: Path, *, ffmpeg: str, crf: int, gop: in
         "-i", str(source),
         "-c:v", "libx264", "-crf", str(crf), "-preset", "slow", "-pix_fmt", "yuv420p",
         "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0",
-        "-movflags", "+faststart", "-an",
-        str(temporary),
     ]
-    log(f"    transcode {source.name} -> {destination.name} (crf {crf}, gop {gop})")
+    if scale:
+        # Fit inside WxH without distorting: 1920x1200 into 640x480 becomes 640x400. The player
+        # only shows ~300x200, so the smaller proxies cut decode cost without visible loss.
+        command += [
+            "-vf",
+            f"scale={scale}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1",
+        ]
+    command += ["-movflags", "+faststart", "-an", str(temporary)]
+    log(
+        f"    transcode {source.name} -> {destination.name} "
+        f"(crf {crf}, gop {gop}{f', scale {scale}' if scale else ''})"
+    )
     completed = subprocess.run(command, capture_output=True, text=True)
     if completed.returncode != 0:
         temporary.unlink(missing_ok=True)
@@ -337,7 +356,15 @@ def transcode(source: Path, destination: Path, *, ffmpeg: str, crf: int, gop: in
     return mp4_info(destination)
 
 
-def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_run: bool) -> dict:
+def reorganize(
+    capture: Path,
+    *,
+    crf: int,
+    gop: int,
+    force_reencode: bool,
+    dry_run: bool,
+    scale: str | None = None,
+) -> dict:
     from imageio_ffmpeg import get_ffmpeg_exe  # noqa: PLC0415
 
     ffmpeg = get_ffmpeg_exe()
@@ -425,7 +452,12 @@ def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_r
         target: Path = capture / info["dir"]
         archive = target / "archive"
         originals = archive / "annotated_videos"
-        media_dir = target / "media" / "annotated"
+        # `media/annotated` holds whatever the viewer loads by default (scaled when --scale is
+        # given). The original-resolution derived videos live beside it in
+        # `media/annotated-highres`, preserving both so a higher-res mode can be added later.
+        media_name = "annotated"
+        media_dir = target / "media" / media_name
+        highres_dir = target / "media" / "annotated-highres"
         log(f"{info['dir']}/")
 
         if not dry_run:
@@ -502,6 +534,19 @@ def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_r
 
         log("  media/annotated/")
         originals_present = originals if originals.is_dir() else annotated_source
+
+        # First scaled run: demote the existing full-resolution derivations so the proxies can
+        # take over the canonical `annotated` folder without losing the high-res copies.
+        if (
+            scale
+            and media_dir.is_dir()
+            and any(media_dir.glob("*.mp4"))
+            and not highres_dir.exists()
+            and not dry_run
+        ):
+            media_dir.rename(highres_dir)
+            log(f"    moved full-resolution media to {highres_dir.name}/")
+
         media_entries = []
         for camera in info["cameras"]:
             ordinal = camera["ordinal"]
@@ -513,11 +558,19 @@ def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_r
             if dry_run:
                 log(f"    cam{ordinal}: would transcode {original.name} -> {destination.name}")
                 continue
-            details = transcode(original, destination, ffmpeg=ffmpeg, crf=crf, gop=gop, force=force_reencode)
+            details = transcode(
+                original,
+                destination,
+                ffmpeg=ffmpeg,
+                crf=crf,
+                gop=gop,
+                force=force_reencode,
+                scale=scale,
+            )
             media_entries.append(
                 {
                     "camera_ordinal": ordinal,
-                    "path": f"{info['dir']}/media/annotated/{destination.name}",
+                    "path": f"{info['dir']}/media/{media_name}/{destination.name}",
                     "bytes": details["bytes"],
                     "duration_s": details.get("duration_s"),
                     "frame_count": details.get("frame_count"),
@@ -603,8 +656,18 @@ def reorganize(capture: Path, *, crf: int, gop: int, force_reencode: bool, dry_r
                     ],
                 },
                 "media": {
-                    "annotated_dir": f"{info['dir']}/media/annotated",
-                    "encoding": {"codec": "h264", "crf": crf, "gop": gop, "faststart": True, "audio": False},
+                    "annotated_dir": f"{info['dir']}/media/{media_name}",
+                    "annotated_highres_dir": (
+                        f"{info['dir']}/media/annotated-highres" if highres_dir.is_dir() else None
+                    ),
+                    "encoding": {
+                        "codec": "h264",
+                        "crf": crf,
+                        "gop": gop,
+                        "faststart": True,
+                        "audio": False,
+                        "scale": scale or "source",
+                    },
                     "files": info["media_entries"],
                 },
                 # Written by build_variants.py; preserved here so re-running this tool cannot drop it.
@@ -668,6 +731,12 @@ def main() -> int:
     parser.add_argument("--crf", type=int, default=26)
     parser.add_argument("--gop", type=int, default=12)
     parser.add_argument("--force-reencode", action="store_true")
+    parser.add_argument(
+        "--scale",
+        default=None,
+        metavar="WxH",
+        help="Fit annotated proxies inside this box, preserving aspect (e.g. 640x480)",
+    )
     arguments = parser.parse_args()
     capture = arguments.capture.expanduser().resolve()
     if not capture.is_dir():
@@ -678,6 +747,7 @@ def main() -> int:
         gop=arguments.gop,
         force_reencode=arguments.force_reencode,
         dry_run=arguments.dry_run,
+        scale=arguments.scale,
     )
     return 0
 

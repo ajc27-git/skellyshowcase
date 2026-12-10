@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartDataset, ChartGroupData, ChartSeriesData } from '../markers/loadMarkers'
 import { ChartCard } from './ChartCard'
+import { analogousSeriesId } from './seriesMatching'
 import { ZoomRange } from './ZoomRange'
 import { clamp } from './util'
 
@@ -41,6 +42,10 @@ export function ChartPanel({ dataset, dataset2 = null, comparison = false, colla
   const [movingStart, setMovingStart] = useState(0)
   const [selections, setSelections] = useState<Array<string | null>>([])
   const [d2Selections, setD2Selections] = useState<Array<string | null>>([])
+  /** Cells where the user chose a D2 series explicitly; those stop following D1. */
+  const d2TouchedRef = useRef<Set<number>>(new Set())
+  const previousComparisonRef = useRef(comparison)
+  const previousDataset2Ref = useRef(dataset2)
 
   const groups = dataset?.groups ?? EMPTY_GROUPS
   const allSeries = useMemo(() => flattenSeries(groups), [groups])
@@ -70,18 +75,36 @@ export function ChartPanel({ dataset, dataset2 = null, comparison = false, colla
     )
   }, [dataset, rows, cols, allSeries])
 
-  // Keep the D2 grid in step with the cell count; empty cells default to the matching D1 series id.
+  // Entering comparison (or switching the D2 dataset) revisits every cell, so D2 mirrors D1 again
+  // instead of keeping whatever the user last picked for a different dataset.
+  useEffect(() => {
+    if (comparison && !previousComparisonRef.current) d2TouchedRef.current.clear()
+    if (dataset2 !== previousDataset2Ref.current) d2TouchedRef.current.clear()
+    previousComparisonRef.current = comparison
+    previousDataset2Ref.current = dataset2
+  }, [comparison, dataset2])
+
+  // D2 defaults to the analogous D1 marker (left_heel_z -> left_heel_z), translating names when
+  // the trackers disagree. A cell the user edited explicitly keeps its own selection.
   useEffect(() => {
     if (!dataset2) {
       setD2Selections((previous) => (previous.length ? [] : previous))
       return
     }
-    const ids = allSeries2.map((series) => series.id)
     const count = rows * cols
+    const targetIds = new Set(allSeries2.map((series) => series.id))
     setD2Selections((previous) =>
-      Array.from({ length: count }, (_, index) => previous[index] ?? ids[index % Math.max(ids.length, 1)] ?? null),
+      Array.from({ length: count }, (_, index) => {
+        const current = previous[index] ?? null
+        if (d2TouchedRef.current.has(index) && current && targetIds.has(current)) return current
+        const source = selections[index]
+        const mapped = source ? analogousSeriesId(source, allSeries2) : null
+        if (mapped) return mapped
+        if (current && targetIds.has(current)) return current
+        return allSeries2[index % Math.max(allSeries2.length, 1)]?.id ?? null
+      }),
     )
-  }, [dataset2, rows, cols, allSeries2])
+  }, [dataset2, rows, cols, allSeries2, selections, comparison])
 
   const frameCount = dataset?.frameCount ?? 1
   const minSpan = Math.min(MIN_SPAN_FRAMES, frameCount)
@@ -124,6 +147,7 @@ export function ChartPanel({ dataset, dataset2 = null, comparison = false, colla
   }
 
   const selectSeries2 = (index: number, id: string) => {
+    d2TouchedRef.current.add(index)
     setD2Selections((previous) => {
       const next = [...previous]
       next[index] = id

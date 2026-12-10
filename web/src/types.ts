@@ -80,12 +80,16 @@ export interface DetectorArchive {
 
 export interface DetectorMedia {
   annotated_dir: string
+  /** Original-resolution derived videos, kept alongside the default (possibly scaled) folder. */
+  annotated_highres_dir?: string | null
   encoding: {
     codec?: string
     crf?: number
     gop?: number
     faststart?: boolean
     audio?: boolean
+    /** Bounding box the annotated videos were fitted into, or "source" for native resolution. */
+    scale?: string
   }
   files: MediaFile[]
 }

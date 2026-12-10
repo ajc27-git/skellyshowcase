@@ -15,6 +15,10 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 
+# The viewer opens the first catalog entry, so this capture leads the list. Keeping the pin here
+# means regenerating the catalog preserves the default instead of reverting to alphabetical order.
+DEFAULT_FIRST_CAPTURE = "Treadmill_4cam_1200p_90fps"
+
 
 def build_catalog(data_dir: Path) -> dict:
     captures = []
@@ -43,6 +47,13 @@ def build_catalog(data_dir: Path) -> dict:
         )
     if not captures:
         raise SystemExit(f"{data_dir}: no subdirectory contains an index.json")
+    # Alphabetical, except the pinned capture (by capture_id) which leads the list.
+    captures.sort(
+        key=lambda capture: (
+            capture["capture_id"] != DEFAULT_FIRST_CAPTURE,
+            capture["capture_id"],
+        )
+    )
     return {"schema_version": SCHEMA_VERSION, "captures": captures}
 
 
