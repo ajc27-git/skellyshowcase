@@ -680,6 +680,32 @@ def reorganize(
         )
 
     common = [info["detector_key"] for info in infos]
+    full_camera_set = "-".join(str(c["ordinal"]) for c in reference["cameras"])
+    camera_sets_out = [
+        {
+            "camera_set": full_camera_set,
+            "label": f"All {len(reference['cameras'])} cameras",
+            "camera_ids": [c["camera_id"] for c in reference["cameras"]],
+            "variants": {info["detector_key"]: variant_key(info) for info in infos},
+        }
+    ]
+    # Camera subsets are produced by merge_camera_subset.py. Their variants are preserved above,
+    # so keep their camera_sets entries too instead of reducing the selector to the full set.
+    known_variants = {
+        variant["variant"]
+        for variants in previous_variants.values()
+        for variant in variants
+    }
+    for detector in detectors_out:
+        known_variants.update(variant["variant"] for variant in detector.get("variants", []))
+    for entry in previous.get("camera_sets", []):
+        camera_set = entry.get("camera_set")
+        if not camera_set or camera_set == full_camera_set:
+            continue
+        variants = entry.get("variants") or {}
+        if variants and all(value in known_variants for value in variants.values()):
+            camera_sets_out.append(entry)
+
     index = {
         "schema_version": SCHEMA_VERSION,
         "capture_id": capture.name,
@@ -707,14 +733,7 @@ def reorganize(
         },
         "camera_count": len(cameras_out),
         "cameras": cameras_out,
-        "camera_sets": [
-            {
-                "camera_set": "-".join(str(c["ordinal"]) for c in reference["cameras"]),
-                "label": f"All {len(reference['cameras'])} cameras",
-                "camera_ids": [c["camera_id"] for c in reference["cameras"]],
-                "variants": {info["detector_key"]: variant_key(info) for info in infos},
-            }
-        ],
+        "camera_sets": camera_sets_out,
         "detectors": detectors_out,
     }
 
