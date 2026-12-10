@@ -1,6 +1,6 @@
 # SkellyShowcase architecture
 
-Status: **proposed, not implemented.** Companion document: `data-format.md`.
+Status: **implemented and deployed** (see the repository README). Companion document: `data-format.md`.
 
 A static web application that plays motion-capture results produced by FreeMoCap: the annotated
 camera videos, a 3D view of the reconstructed markers, and small charts, all driven by one frame

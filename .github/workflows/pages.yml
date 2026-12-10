@@ -28,9 +28,15 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - name: Require VITE_DATA_BASE_URL
+        run: |
+          if [ -z "${{ vars.VITE_DATA_BASE_URL }}" ]; then
+            echo "::error::Set the repository variable VITE_DATA_BASE_URL (Settings -> Secrets and variables -> Actions -> Variables)."
+            exit 1
+          fi
       - run: npm run build
         env:
-          VITE_DATA_BASE_URL: https://huggingface.co/datasets/andresyp472/fmc-showcase/resolve/main/captures
+          VITE_DATA_BASE_URL: ${{ vars.VITE_DATA_BASE_URL }}
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
