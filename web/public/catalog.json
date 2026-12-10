@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "captures": [
+    {
+      "capture_id": "Treadmill_4cam_1200p_90fps",
+      "path": "Treadmill_4cam_1200p_90fps",
+      "camera_count": 4,
+      "frame_count": 1661,
+      "fps_nominal": 90.0,
+      "detectors": [
+        {
+          "detector_key": "mp-wholebody-heavy-a5824c2f",
+          "label": "Mediapipe Heavy"
+        },
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
+        }
+      ]
+    },
+    {
+      "capture_id": "Basic_5cam_1080p_60fps",
+      "path": "Basic_5cam_1080p_60fps",
+      "camera_count": 5,
+      "frame_count": 1275,
+      "fps_nominal": 60.0,
+      "detectors": [
+        {
+          "detector_key": "mp-wholebody-heavy-a5824c2f",
+          "label": "Mediapipe Heavy"
+        },
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
+        }
+      ]
+    },
+    {
+      "capture_id": "Bike_6cam_1200p_90fps",
+      "path": "Bike_6cam_1200p_90fps",
+      "camera_count": 6,
+      "frame_count": 1351,
+      "fps_nominal": 90.0,
+      "detectors": [
+        {
+          "detector_key": "mp-wholebody-heavy-a5824c2f",
+          "label": "Mediapipe Heavy"
+        },
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
+        }
+      ]
+    },
+    {
+      "capture_id": "Fighting_5cam_1080p_60fps",
+      "path": "Fighting_5cam_1080p_60fps",
+      "camera_count": 5,
+      "frame_count": 1036,
+      "fps_nominal": 60.0,
+      "detectors": [
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
+        },
+        {
+          "detector_key": "mp-wholebody-heavy-a5824c2f",
+          "label": "Mediapipe Heavy"
+        }
+      ]
+    },
+    {
+      "capture_id": "Treadmill_4cam_720p_60fps",
+      "path": "Treadmill_4cam_720p_60fps",
+      "camera_count": 4,
+      "frame_count": 3681,
+      "fps_nominal": 60.0,
+      "detectors": [
+        {
+          "detector_key": "mp-wholebody-heavy-a5824c2f",
+          "label": "Mediapipe Heavy"
+        },
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
+        }
+      ]
+    }
+  ]
+}

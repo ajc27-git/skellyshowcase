@@ -1,4 +1,4 @@
-import { assetUrl } from './config'
+import { assetUrl, CATALOG_URL } from './config'
 import type { CaptureIndex, Catalog } from './types'
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -7,9 +7,7 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     response = await fetch(url, { signal, cache: 'no-store' })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error
-    throw new Error(
-      `Could not reach ${url}. Is the data server running? "python tools/serve_data.py data"`,
-    )
+    throw new Error(`Could not reach ${url}. Check your connection and the data URL configuration.`)
   }
   if (!response.ok) {
     throw new Error(`${url} returned ${response.status} ${response.statusText}`)
@@ -18,7 +16,7 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 export function fetchCatalog(signal?: AbortSignal): Promise<Catalog> {
-  return getJson<Catalog>(assetUrl('catalog.json'), signal)
+  return getJson<Catalog>(CATALOG_URL, signal)
 }
 
 export function fetchCaptureIndex(capture: string, signal?: AbortSignal): Promise<CaptureIndex> {
