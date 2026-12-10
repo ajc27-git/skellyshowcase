@@ -23,21 +23,18 @@ export function App() {
 
   const [capturePath, setCapturePath] = useState(() => captureIdFromHash() ?? '')
 
-  // Resolve the hash (or the first catalog entry) once the catalog is available. An unknown
-  // capture in the URL falls back to the default instead of leaving the page in an error state.
+  // Validate the current selection once the catalog is available. The hash is only read here when
+  // the current path is invalid (first load or a stale/unknown link); hash edits are handled by the
+  // listener below. Reading the hash on every render would fight the sync effect when the user
+  // picks a different capture: the old hash would immediately revert the new selection.
   useEffect(() => {
     if (!captures.length) return
+    if (captures.some((entry) => entry.path === capturePath)) return
     const requested = captureIdFromHash()
     const match = requested
       ? captures.find((entry) => entry.capture_id === requested || entry.path === requested)
       : undefined
-    if (match) {
-      if (match.path !== capturePath) setCapturePath(match.path)
-      return
-    }
-    if (!captures.some((entry) => entry.path === capturePath)) {
-      setCapturePath(captures[0].path)
-    }
+    setCapturePath(match ? match.path : captures[0].path)
   }, [captures, capturePath])
 
   // Keep the address bar shareable. replaceState avoids polluting history when switching captures.
