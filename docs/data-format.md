@@ -97,7 +97,10 @@ detector_key = <slug>-<sha256(canonical_effective_settings)[:8]>
 
 `canonical_effective_settings` is the JSON object at
 `runs.<run>.processing.<sensor_group>.stage_provenance.stages.observations.effective_settings`,
-serialised with sorted keys, `separators=(',', ':')` and no insignificant whitespace.
+serialised with sorted keys, `separators=(',', ':')` and no insignificant whitespace. Newer
+FreeMoCap versions add observation-stage fields with inert default values (`color_markers: []`,
+`color_tracking_enabled: false`, `color_tracking_use_morphological_ops: true`); those defaults are
+dropped before hashing so the same detector keeps its key across FreeMoCap upgrades.
 
 The slug is cosmetic; **the digest is the identity.** Two runs of the same detector with a
 different confidence threshold get different keys, which is the behaviour we want. Suggested
@@ -204,8 +207,12 @@ The implemented shape (written by `tools/reorganize.py`, checked by `tools/verif
   "camera_sets": [
     { "camera_set": "0-1-2-3-4", "label": "All 5 cameras",
       "camera_ids": ["Basic_5cam_1080p_60fps_cam0.mp4", "…"],
-      "variants": { "mp-wholebody-heavy-a5824c2f": "cams-0-1-2-3-4__tri-min3-oroff",
-                    "rtmw-x-l-384x288-325ffe79":  "cams-0-1-2-3-4__tri-min3-oroff" } }
+      "variants": {
+        "mp-wholebody-heavy-a5824c2f": {
+          "oroff": "cams-0-1-2-3-4__tri-min3-oroff",
+          "oron":  "cams-0-1-2-3-4__tri-min3-oron-drop1-t0.020" },
+        "rtmw-x-l-384x288-325ffe79": {
+          "oroff": "cams-0-1-2-3-4__tri-min3-oroff" } } }
   ],
 
   "detectors": [
@@ -527,10 +534,10 @@ Measured with `pyarrow 26`, zstd, float32, 256-frame row groups.
 
 ## 10. Open items
 
-* **Outlier rejection as an axis.** It doubles the variant count and, in the reference capture,
-  was `false`. Its effect is already visible per camera in `TRIANGULATION_WEIGHTS`. Recommendation:
-  generate rejection variants only for the most interesting detector × camera-set pair, not across
-  the whole matrix.
+* **Outlier rejection as an axis.** Implemented for the reference capture's Mediapipe Heavy ×
+  all-5-cameras pair (`oroff` and `oron`); the selector is disabled when a detector × camera-set
+  pair has only one rejection state. Only the most interesting pairs should carry both states —
+  doubling the whole matrix is not necessary.
 * **`OVERLAY_REPROJECTIONS`.** This channel is 3D-derived, so it *is* variant-dependent. Never bake
   it into shared annotated media. If it is wanted, draw it client-side from
   `KEYPOINTS_3D` + `index.json → cameras`.

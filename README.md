@@ -77,10 +77,10 @@ without changes.
 ## Status
 
 Implemented: the organizer (including scaled video proxies), the verifier, the catalog generator,
-the data server, and the viewer — capture/detector/camera-set selection, the frame clock, annotated
-videos, 3D markers with Body/Face/Hands toggles, charts with click-to-seek, and side-by-side
-comparison of two datasets with analogous D1→D2 chart selections. The app is deployed on GitHub
-Pages with media and marker data on Hugging Face.
+the data server, and the viewer — capture/detector/model/camera-set selection, an outlier-rejection
+On/Off selector, the frame clock, annotated videos, 3D markers with Body/Face/Hands toggles, charts
+with click-to-seek, and side-by-side comparison of two datasets with analogous D1→D2 chart
+selections. The app is deployed on GitHub Pages with media and marker data on Hugging Face.
 
 Not yet: a high-resolution video toggle, per-capture social preview pages, and publishing
 automation beyond the manual Hugging Face upload.

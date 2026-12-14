@@ -25,9 +25,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from reorganize import (  # noqa: E402
-    canonical_digest,
+    detector_digest,
     detector_slug,
     mp4_info,
+    normalize_variant_map,
     read_recording,
     sha256,
 )
@@ -172,7 +173,7 @@ def verify(capture: Path, expect_gop: int | None) -> int:
         # The parquet is the source of truth: recompute the identity from it.
         if parquet is not None:
             info = read_recording(parquet)
-            recomputed = f"{detector_slug(info)}-{canonical_digest(info['effective_settings'])[:8]}"
+            recomputed = f"{detector_slug(info)}-{detector_digest(info['effective_settings'])[:8]}"
             report.check(recomputed == key, f"{label}: detector_key is {key} but parquet says {recomputed}")
             report.check(
                 info["frame_count"] == frame_count,
@@ -270,6 +271,28 @@ def verify(capture: Path, expect_gop: int | None) -> int:
                 spec.get("frame_count") == frame_count,
                 f"{label}: variant frame_count {spec.get('frame_count')} != {frame_count}",
             )
+
+    # ---- camera-set variant mapping
+    variants_by_detector = {
+        detector["detector_key"]: {
+            variant.get("variant") for variant in detector.get("variants", [])
+        }
+        for detector in detectors
+    }
+    for camera_set in index.get("camera_sets", []):
+        camera_set_key = camera_set.get("camera_set", "?")
+        for detector_key, mapping in (camera_set.get("variants") or {}).items():
+            if not report.check(
+                detector_key in variants_by_detector,
+                f"camera_set {camera_set_key}: unknown detector_key {detector_key}",
+            ):
+                continue
+            for rejection, variant_name in normalize_variant_map(mapping).items():
+                report.check(
+                    variant_name in variants_by_detector[detector_key],
+                    f"camera_set {camera_set_key}: {detector_key} {rejection} names missing variant "
+                    f"{variant_name}",
+                )
 
     # ---- duplication
     for digest, paths in hashes.items():

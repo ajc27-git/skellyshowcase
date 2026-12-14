@@ -1,14 +1,15 @@
-"""Merge single-detector camera-subset recordings into an existing capture bundle.
+"""Merge single-detector camera-subset or rejection variants into an existing capture bundle.
 
-A subset recording must use a *subset* of the capture's cameras (matched by ``camera_id``) and the
-same detector settings as an existing detector (so its ``detector_key`` matches). For each input
-recording this:
+A recording must use cameras from the capture (matched by ``camera_id``) and the same detector
+settings as an existing detector (so its ``detector_key`` matches). It may narrow the camera set
+and/or change triangulation settings such as outlier rejection. For each input recording this:
 
   * builds a compact variant Parquet under ``<detector>/variants/<variant_key>.parquet`` using the
     capture's camera ordinals in the variant key (not the recording's own 0..n-1),
-  * copies the recording's archive Parquet + recording_info into ``<detector>/archive-<set>/`` for
-    provenance,
-  * appends the variant entry to the detector and records a ``camera_sets`` entry.
+  * copies the recording's archive Parquet + recording_info into
+    ``<detector>/archive-<set>-<rejection>/`` for provenance,
+  * appends the variant entry to the detector and records it under ``camera_sets``, keyed by the
+    rejection state (``oroff`` / ``oron``).
 
 Annotated media is **shared** with the full-camera variants: the per-camera 2D annotations depend
 only on the detector, so no video is duplicated (see docs/data-format.md §5.3).
@@ -36,9 +37,11 @@ import pyarrow.parquet as pq
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from reorganize import (  # noqa: E402
-    canonical_digest,
+    detector_digest,
     detector_slug,
+    normalize_variant_map,
     read_recording,
+    rejection_state,
     sha256,
     variant_key,
 )
@@ -192,7 +195,7 @@ def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: boo
         if parquet is None:
             raise SystemExit(f"{recording_dir}: no *_data.parquet")
         info = read_recording(parquet)
-        detector_key = f"{detector_slug(info)}-{canonical_digest(info['effective_settings'])[:8]}"
+        detector_key = f"{detector_slug(info)}-{detector_digest(info['effective_settings'])[:8]}"
         detector = detectors.get(detector_key)
         if detector is None:
             raise SystemExit(
@@ -218,12 +221,13 @@ def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: boo
                 "triangulation": info["triangulation"],
             }
         )
+        rejection = rejection_state(info["triangulation"])
         detector_dir = capture / detector["dir"]
         output = detector_dir / "variants" / f"{variant}.parquet"
 
         print(
             f"{recording_dir.name}: {detector_key} -> cameras {camera_set} "
-            f"({len(camera_ids)}), variant {variant}"
+            f"({len(camera_ids)}), {rejection}, variant {variant}"
         )
 
         if dry_run:
@@ -240,7 +244,7 @@ def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: boo
 
         detector["variants"] = merge_variant_entries(detector.get("variants", []), entry)
 
-        archive_dir = detector_dir / f"archive-{camera_set}"
+        archive_dir = detector_dir / f"archive-{camera_set}-{rejection}"
         archive_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(parquet, archive_dir / parquet.name)
         for inventory in recording_dir.glob("*_recording_info.json"):
@@ -250,7 +254,7 @@ def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: boo
             camera_set,
             {"camera_set": camera_set, "label": label, "camera_ids": camera_ids, "variants": {}},
         )
-        bucket["variants"][detector_key] = variant
+        bucket["variants"].setdefault(detector_key, {})[rejection] = variant
 
     if dry_run:
         print("dry run: nothing written")
@@ -259,9 +263,18 @@ def merge(capture: Path, label: str, recording_dirs: list[Path], *, dry_run: boo
     existing = {entry["camera_set"]: entry for entry in index.get("camera_sets", [])}
     for camera_set, bucket in camera_sets.items():
         if camera_set in existing:
-            existing[camera_set]["variants"].update(bucket["variants"])
-            existing[camera_set]["label"] = bucket["label"]
-            existing[camera_set]["camera_ids"] = bucket["camera_ids"]
+            entry = existing[camera_set]
+            entry["label"] = bucket["label"]
+            entry["camera_ids"] = bucket["camera_ids"]
+            variants = entry.setdefault("variants", {})
+            for detector_key, mapping in bucket["variants"].items():
+                merged = normalize_variant_map(variants.get(detector_key))
+                merged.update(mapping)
+                variants[detector_key] = merged
+            entry["variants"] = {
+                detector_key: normalize_variant_map(mapping)
+                for detector_key, mapping in variants.items()
+            }
         else:
             index.setdefault("camera_sets", []).append(bucket)
 

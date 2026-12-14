@@ -127,12 +127,21 @@ export interface CaptureTiming {
   last_timestamp_s: number
 }
 
+export type RejectionState = 'oroff' | 'oron'
+
+/**
+ * Variant stems for one detector inside a camera set, keyed by outlier-rejection state. Legacy
+ * bundles used a bare string; readers accept both shapes.
+ */
+export type CameraSetVariantMap = Partial<Record<RejectionState, string>>
+export type CameraSetDetectorVariants = string | CameraSetVariantMap
+
 export interface CaptureCameraSet {
   camera_set: string
   label: string | null
   camera_ids: string[]
-  /** detector_key -> variant file stem, e.g. "cams-0-1-2-3-4__tri-min3-oroff". */
-  variants: Record<string, string>
+  /** detector_key -> variant stem(s), e.g. `{ oroff: "cams-...-oroff", oron: "cams-...-oron" }`. */
+  variants: Record<string, CameraSetDetectorVariants>
 }
 
 export interface CaptureIndex {

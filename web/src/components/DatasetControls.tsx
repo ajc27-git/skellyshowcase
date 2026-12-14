@@ -8,6 +8,7 @@ export interface DatasetControlGroup {
   detector: SelectConfig
   model: SelectConfig
   cameras: SelectConfig
+  rejection: SelectConfig
 }
 
 interface Props {
@@ -38,6 +39,7 @@ export function DatasetControls({ groups }: Props) {
           ) : null}
           <Picker id={`${group.key}-detector`} label="Detector" {...group.detector} />
           <Picker id={`${group.key}-model`} label="Model" {...group.model} />
+          <Picker id={`${group.key}-rejection`} label="Outlier Rejection" {...group.rejection} />
           <Picker id={`${group.key}-cameras`} label="Cameras" {...group.cameras} />
         </div>
       ))}

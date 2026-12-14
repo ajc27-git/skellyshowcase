@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -63,6 +64,29 @@ def sha256(path: Path) -> str:
 def canonical_digest(payload: object) -> str:
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+# FreeMoCap upgrades have added observation-stage settings with inert default values. They change the
+# canonical JSON without changing what the detector does, so they are dropped at their defaults
+# before hashing. Otherwise the same detector gets a new key on every FreeMoCap update and cannot
+# be compared with earlier recordings of the same capture.
+_INERT_EFFECTIVE_DEFAULTS: dict[str, object] = {
+    "color_markers": [],
+    "color_tracking_enabled": False,
+    "color_tracking_use_morphological_ops": True,
+}
+
+
+def normalize_effective_settings(effective_settings: dict) -> dict:
+    return {
+        key: value
+        for key, value in effective_settings.items()
+        if key not in _INERT_EFFECTIVE_DEFAULTS or value != _INERT_EFFECTIVE_DEFAULTS[key]
+    }
+
+
+def detector_digest(effective_settings: dict) -> str:
+    return canonical_digest(normalize_effective_settings(effective_settings))
 
 
 def log(message: str) -> None:
@@ -312,6 +336,26 @@ def variant_key(info: dict) -> str:
     return key
 
 
+def rejection_state(triangulation: dict | None) -> str:
+    """The outlier-rejection axis value used inside camera_sets[].variants."""
+    return "oron" if bool((triangulation or {}).get("use_outlier_rejection", False)) else "oroff"
+
+
+def rejection_state_from_variant(variant: str) -> str:
+    """Recover oron/oroff from a variant stem such as cams-0-1-2-3-4__tri-min3-oroff."""
+    match = re.search(r"(?:^|-)or(on|off)(?:-|$)", variant)
+    return f"or{match.group(1)}" if match else "oroff"
+
+
+def normalize_variant_map(value: object) -> dict[str, str]:
+    """Accept both the legacy string mapping and the current rejection-state object."""
+    if isinstance(value, dict):
+        return {str(state): str(stem) for state, stem in value.items() if isinstance(stem, str)}
+    if isinstance(value, str):
+        return {rejection_state_from_variant(value): value}
+    return {}
+
+
 # --------------------------------------------------------------------------- steps
 
 
@@ -399,7 +443,7 @@ def reorganize(
         info["source_folder"] = folder
         info["parquet"] = parquet
         info["dir"] = detector_dir_name(info)
-        info["detector_key"] = f"{detector_slug(info)}-{canonical_digest(info['effective_settings'])[:8]}"
+        info["detector_key"] = f"{detector_slug(info)}-{detector_digest(info['effective_settings'])[:8]}"
         infos.append(info)
         log(
             f"  {folder.name}: {info['detector_key']} | {len(info['cameras'])} cams | "
@@ -633,7 +677,7 @@ def reorganize(
                 "dir": info["dir"],
                 "detector_type": info["detector_type"],
                 "detector": info["detector"],
-                "effective_settings_sha256": canonical_digest(info["effective_settings"]),
+                "effective_settings_sha256": detector_digest(info["effective_settings"]),
                 "channels": info["channels"],
                 "archive": {
                     "parquet": str(parquet_path.relative_to(capture)).replace("\\", "/"),
@@ -679,18 +723,34 @@ def reorganize(
             }
         )
 
-    common = [info["detector_key"] for info in infos]
     full_camera_set = "-".join(str(c["ordinal"]) for c in reference["cameras"])
+    previous_full = next(
+        (
+            entry
+            for entry in previous.get("camera_sets", [])
+            if entry.get("camera_set") == full_camera_set
+        ),
+        {},
+    )
+    previous_full_variants = previous_full.get("variants") or {}
+    full_variants: dict[str, dict[str, str]] = {}
+    for info in infos:
+        detector_key = info["detector_key"]
+        merged = normalize_variant_map(previous_full_variants.get(detector_key))
+        merged[rejection_state(info["triangulation"])] = variant_key(info)
+        full_variants[detector_key] = merged
+
     camera_sets_out = [
         {
             "camera_set": full_camera_set,
             "label": f"All {len(reference['cameras'])} cameras",
             "camera_ids": [c["camera_id"] for c in reference["cameras"]],
-            "variants": {info["detector_key"]: variant_key(info) for info in infos},
+            "variants": full_variants,
         }
     ]
-    # Camera subsets are produced by merge_camera_subset.py. Their variants are preserved above,
-    # so keep their camera_sets entries too instead of reducing the selector to the full set.
+    # Camera subsets and other rejection variants are produced by merge_camera_subset.py. Their
+    # variants are preserved above, so keep those camera_sets entries too instead of reducing the
+    # selector to the full set.
     known_variants = {
         variant["variant"]
         for variants in previous_variants.values()
@@ -703,8 +763,16 @@ def reorganize(
         if not camera_set or camera_set == full_camera_set:
             continue
         variants = entry.get("variants") or {}
-        if variants and all(value in known_variants for value in variants.values()):
-            camera_sets_out.append(entry)
+        normalized = {
+            detector_key: normalize_variant_map(mapping)
+            for detector_key, mapping in variants.items()
+        }
+        if normalized and all(
+            stem in known_variants
+            for mapping in normalized.values()
+            for stem in mapping.values()
+        ):
+            camera_sets_out.append({**entry, "variants": normalized})
 
     index = {
         "schema_version": SCHEMA_VERSION,

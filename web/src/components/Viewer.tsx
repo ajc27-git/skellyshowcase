@@ -140,14 +140,14 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
   const missing1 = subset1.length - videos1.length
   const missing2 = comparison ? subset2.length - videos2.length : 0
 
-  const variantName1 = d1.detector && cameraSet1 ? cameraSet1.variants[d1.detector.detector_key] : undefined
+  const variantName1 = d1.variantName
   const variantFile1 = variantName1
     ? d1.detector?.variants?.find((entry) => entry.variant === variantName1)
     : undefined
   const markersUrl1 = variantFile1 ? assetUrl(`${capturePath}/${variantFile1.parquet}`) : null
   const variant1 = useVariant(markersUrl1)
 
-  const variantName2 = d2.detector && cameraSet2 ? cameraSet2.variants[d2.detector.detector_key] : undefined
+  const variantName2 = d2.variantName
   const variantFile2 = variantName2
     ? d2.detector?.variants?.find((entry) => entry.variant === variantName2)
     : undefined
@@ -162,6 +162,7 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
       detector: d1.detectorSelect,
       model: d1.modelSelect,
       cameras: d1.cameraSelect,
+      rejection: d1.rejectionSelect,
     },
     ...(comparison
       ? [
@@ -172,6 +173,7 @@ export function Viewer({ capturePath, index, captureSelect }: Props) {
             detector: d2.detectorSelect,
             model: d2.modelSelect,
             cameras: d2.cameraSelect,
+            rejection: d2.rejectionSelect,
           },
         ]
       : []),

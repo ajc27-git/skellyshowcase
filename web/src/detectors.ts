@@ -1,4 +1,8 @@
-import type { CaptureDetector } from './types'
+import type {
+  CameraSetDetectorVariants,
+  CaptureDetector,
+  RejectionState,
+} from './types'
 
 /**
  * Presentation helpers that split a detector entry into the two levels the UI exposes:
@@ -71,4 +75,30 @@ export function sortByModelOrder(detectors: CaptureDetector[], family: string): 
 export function cameraSetLabel(label: string | null | undefined, count: number): string {
   if (label && label.trim()) return label
   return `${count} camera${count === 1 ? '' : 's'}`
+}
+
+export const REJECTION_ORDER: RejectionState[] = ['oroff', 'oron']
+
+export const REJECTION_LABELS: Record<RejectionState, string> = {
+  oroff: 'Off',
+  oron: 'On',
+}
+
+/** Read oron/oroff from a variant stem such as `cams-0-1-2-3-4__tri-min3-oron-drop1-t0.020`. */
+export function rejectionStateFromVariant(variant: string): RejectionState {
+  return /(?:^|-)oron(?:-|$)/.test(variant) ? 'oron' : 'oroff'
+}
+
+/** Normalize both the current object mapping and the legacy single-string mapping. */
+export function normalizeVariantChoices(
+  value: CameraSetDetectorVariants | undefined,
+): Partial<Record<RejectionState, string>> {
+  if (!value) return {}
+  if (typeof value === 'string') return { [rejectionStateFromVariant(value)]: value }
+  const normalized: Partial<Record<RejectionState, string>> = {}
+  for (const state of REJECTION_ORDER) {
+    const variant = value[state]
+    if (typeof variant === 'string' && variant) normalized[state] = variant
+  }
+  return normalized
 }

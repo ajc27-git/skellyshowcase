@@ -1,13 +1,21 @@
 import { useMemo, useState } from 'react'
 import {
+  REJECTION_LABELS,
+  REJECTION_ORDER,
   cameraSetLabel,
   detectorFamily,
   familyLabel,
   modelLabel,
+  normalizeVariantChoices,
   sortByModelOrder,
 } from '../detectors'
 import type { SelectConfig } from '../components/Picker'
-import type { CaptureCameraSet, CaptureDetector, CaptureIndex } from '../types'
+import type {
+  CaptureCameraSet,
+  CaptureDetector,
+  CaptureIndex,
+  RejectionState,
+} from '../types'
 
 export interface FamilyGroup {
   family: string
@@ -20,9 +28,14 @@ export interface DatasetSelection {
   detector: CaptureDetector | undefined
   cameraSet: CaptureCameraSet | undefined
   cameraSets: CaptureCameraSet[]
+  /** Effective outlier-rejection state for the current detector and camera set. */
+  rejection: RejectionState
+  /** Variant stem chosen by (detector, camera set, rejection). */
+  variantName: string | undefined
   detectorSelect: SelectConfig
   modelSelect: SelectConfig
   cameraSelect: SelectConfig
+  rejectionSelect: SelectConfig
   /** Copy another selection's keys into this one (used to default D2 = D1). */
   syncFrom: (other: DatasetSelection) => void
 }
@@ -53,6 +66,8 @@ export function useDatasetSelection(index: CaptureIndex, families: FamilyGroup[]
   const [familyKey, setFamilyKey] = useState('')
   const [detectorKey, setDetectorKey] = useState('')
   const [cameraSetKey, setCameraSetKey] = useState('')
+  // Prefer outlier rejection ON when both states exist; fall back to whichever state is available.
+  const [rejectionKey, setRejectionKey] = useState<RejectionState>('oron')
 
   // Effective values fall back to the first valid option, so a stale selection never blocks render.
   const family = families.find((entry) => entry.family === familyKey) ?? families[0]
@@ -61,10 +76,26 @@ export function useDatasetSelection(index: CaptureIndex, families: FamilyGroup[]
 
   const cameraSets = useMemo(() => {
     if (!detector) return []
-    return (index.camera_sets ?? []).filter((set) => set.variants?.[detector.detector_key])
+    return (index.camera_sets ?? []).filter(
+      (set) => Object.keys(normalizeVariantChoices(set.variants?.[detector.detector_key])).length > 0,
+    )
   }, [index.camera_sets, detector])
 
   const cameraSet = cameraSets.find((set) => set.camera_set === cameraSetKey) ?? cameraSets[0]
+
+  const variantChoices = useMemo(
+    () =>
+      detector && cameraSet
+        ? normalizeVariantChoices(cameraSet.variants?.[detector.detector_key])
+        : {},
+    [detector, cameraSet],
+  )
+  const availableRejections = REJECTION_ORDER.filter((state) => variantChoices[state])
+  const defaultRejection: RejectionState = availableRejections.includes('oron')
+    ? 'oron'
+    : availableRejections[0] ?? 'oroff'
+  const rejection = availableRejections.includes(rejectionKey) ? rejectionKey : defaultRejection
+  const variantName = variantChoices[rejection]
 
   const detectorSelect: SelectConfig = {
     value: family?.family ?? '',
@@ -93,10 +124,21 @@ export function useDatasetSelection(index: CaptureIndex, families: FamilyGroup[]
     disabled: cameraSets.length < 2,
   }
 
+  const rejectionSelect: SelectConfig = {
+    value: rejection,
+    options: availableRejections.map((state) => ({
+      value: state,
+      label: REJECTION_LABELS[state],
+    })),
+    onChange: (value) => setRejectionKey(value as RejectionState),
+    disabled: availableRejections.length < 2,
+  }
+
   const syncFrom = (other: DatasetSelection) => {
     setFamilyKey(other.family?.family ?? '')
     setDetectorKey(other.detector?.detector_key ?? '')
     setCameraSetKey(other.cameraSet?.camera_set ?? '')
+    setRejectionKey(other.rejection)
   }
 
   return {
@@ -104,9 +146,12 @@ export function useDatasetSelection(index: CaptureIndex, families: FamilyGroup[]
     detector,
     cameraSet,
     cameraSets,
+    rejection,
+    variantName,
     detectorSelect,
     modelSelect,
     cameraSelect,
+    rejectionSelect,
     syncFrom,
   }
 }
