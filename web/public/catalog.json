@@ -53,6 +53,23 @@
       ]
     },
     {
+      "capture_id": "Falls_6cam_1080p_90fps",
+      "path": "Falls_6cam_1080p_90fps",
+      "camera_count": 6,
+      "frame_count": 1351,
+      "fps_nominal": 90.0,
+      "detectors": [
+        {
+          "detector_key": "mp-wholebody-heavy-a5824c2f",
+          "label": "Mediapipe Heavy"
+        },
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
+        }
+      ]
+    },
+    {
       "capture_id": "Fighting_5cam_1080p_60fps",
       "path": "Fighting_5cam_1080p_60fps",
       "camera_count": 5,
@@ -60,12 +77,12 @@
       "fps_nominal": 60.0,
       "detectors": [
         {
-          "detector_key": "rtmw-x-l-384x288-325ffe79",
-          "label": "RTMW High Res"
-        },
-        {
           "detector_key": "mp-wholebody-heavy-a5824c2f",
           "label": "Mediapipe Heavy"
+        },
+        {
+          "detector_key": "rtmw-x-l-384x288-325ffe79",
+          "label": "RTMW High Res"
         }
       ]
     },
